@@ -135,6 +135,10 @@ export function unratableBrief(prompt) {
   return !/\S/.test(brief) || brief === CONTEXT_REMOVED || trivialTurn(brief) || subagentBriefCut(prompt)
 }
 
+
+
+
+
 export function buildRouteBody(rows, promptText, secrets, facts) {
   const built = buildEstimateBody(rows, promptText, secrets)
   const routing = { chosen: { ...facts.chosen }, last_served: facts.last_served ? { ...facts.last_served } : null,
@@ -150,7 +154,69 @@ export function buildRouteBody(rows, promptText, secrets, facts) {
 
     routing.subagent_brief = scrub(subagentBrief(facts.subagent_brief || ''), secrets).slice(0, 16000)
   }
-  return { body: { ...built.body, contract_version: 2, routing }, sent: built.sent }
+  let version = 2
+  if (routing.turn_kind !== 'subagent' && facts.contract_version !== 2) {
+    const outcome = lastOutcomeWire(facts.last_outcome)
+    if (outcome !== null) { routing.last_outcome = outcome; version = 3 }
+    else if (facts.contract_version === 3) version = 3
+  }
+  return { body: { ...built.body, contract_version: version, routing }, sent: built.sent }
+}
+
+
+
+export const MAX_OUTCOME_ENTRIES = 64
+export const OUTCOMES_BODY_BYTES = 64 * 1024
+const OUTCOME_ID = /^[A-Za-z0-9_-]{8,64}$/
+
+
+const OUTCOME_MODELS = new Set(['claude-fable-5', 'claude-fable-5-1', 'claude-haiku-4-5', 'claude-haiku-5-5', 'claude-mythos-5', 'claude-mythos-5-1',
+  'claude-opus-4-8', 'claude-opus-5', 'claude-opus-5-5', 'claude-sonnet-5', 'claude-sonnet-5-5'])
+const OUTCOME_BILLING = ['subscription', 'api', 'unknown']
+const DECISION_REF = /^d1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
+const idLike = (v) => typeof v === 'string' && OUTCOME_ID.test(v)
+const count = (n) => Number.isSafeInteger(n) && n >= 0
+
+
+export function isDecisionRef(value) {
+  return typeof value === 'string' && value.length <= 400 && DECISION_REF.test(value)
+}
+
+function outcomeEntry(e) {
+  if (!e || typeof e !== 'object' || Array.isArray(e) || !idLike(e.entry_id)) return null
+  const s = e.served && typeof e.served === 'object' ? e.served : {}
+  const t = e.tokens && typeof e.tokens === 'object' ? e.tokens : {}
+  if (![e.calls, t.input, t.output, t.cache_read, t.cache_write_5m, t.cache_write_1h, e.wall_ms, e.age_s].every(count)) return null
+  const model = canonicalModel(s.model)
+  const known = OUTCOME_MODELS.has(model)
+  return {
+    entry_id: e.entry_id,
+    decision_ref: isDecisionRef(e.decision_ref) ? e.decision_ref : null,
+    turn_kind: e.turn_kind === 'subagent' ? 'subagent' : 'main',
+    served: { model: known ? model : 'unknown', effort: EFFORTS.includes(s.effort) ? s.effort : null },
+    billing: OUTCOME_BILLING.includes(e.billing) ? e.billing : 'unknown',
+    calls: e.calls,
+    tokens: { input: t.input, output: t.output, thinking: count(t.thinking) && t.thinking <= t.output ? t.thinking : null,
+      cache_read: t.cache_read, cache_write_5m: t.cache_write_5m, cache_write_1h: t.cache_write_1h },
+    wall_ms: e.wall_ms, age_s: e.age_s, cold_start: e.cold_start === true,
+    usage_status: !known || e.usage_status === 'incomplete' ? 'incomplete' : 'complete',
+  }
+}
+
+
+
+export function lastOutcomeWire(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || (value.v !== undefined && value.v !== 1) ||
+      !idLike(value.session_ref) || !Array.isArray(value.entries)) return null
+  const seen = new Set(), entries = []
+  for (const raw of value.entries) {
+    if (entries.length >= MAX_OUTCOME_ENTRIES) break
+    const entry = outcomeEntry(raw)
+    if (entry === null || seen.has(entry.entry_id)) continue
+    seen.add(entry.entry_id)
+    entries.push(entry)
+  }
+  return entries.length > 0 ? { v: 1, session_ref: value.session_ref, entries } : null
 }
 
 
@@ -234,6 +300,26 @@ export function settingsRequest({ base, key, dev = false }) {
   return { url: b + '/claude-code/settings', init: { method: 'GET', headers: { accept: 'application/json', authorization: 'Bearer ' + key } } }
 }
 
+
+
+const SHARING_STATES = ['not_collected', 'member_choice', 'required']
+function calendarDate(s) {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false
+  const t = Date.parse(s + 'T00:00:00Z')
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === s
+}
+export function parseDataPolicy(p) {
+  if (!p || typeof p !== 'object' || Array.isArray(p) || !SHARING_STATES.includes(p.share_usage_facts) ||
+      typeof p.outcomes !== 'boolean' || typeof p.daily_totals !== 'boolean' || !count(p.policy_version)) return null
+  const collected = p.share_usage_facts !== 'not_collected'
+  const notice = p.ranks_notice && typeof p.ranks_notice === 'object' && !Array.isArray(p.ranks_notice) ? p.ranks_notice : null
+  return { share_usage_facts: p.share_usage_facts, outcomes: collected && p.outcomes, daily_totals: collected && p.daily_totals,
+    policy_version: p.policy_version,
+    workspace_name: typeof p.workspace_name === 'string' ? displayText(p.workspace_name).trim().slice(0, 80) : '',
+    ranks_notice: notice !== null && calendarDate(notice.starts_on) ? { starts_on: notice.starts_on } : null }
+}
+
+
 export function parseSettingsResponse(res) {
   if (!res || res.status !== 200 || typeof res.text !== 'string' || res.text.length > 4096 || new TextEncoder().encode(res.text).length > 4096) return null
   try {
@@ -242,7 +328,8 @@ export function parseSettingsResponse(res) {
         !['usd', 'plan_pct'].includes(o.budgetUnit) || typeof o.animation !== 'boolean') return null
     const n = o.defaultTaskBudget
     if (n !== null && (typeof n !== 'number' || !Number.isFinite(n) || n <= 0 || o.budgetUnit === 'plan_pct' && n > 100)) return null
-    return { advisorMode: o.advisorMode, budgetUnit: o.budgetUnit, animation: o.animation, defaultTaskBudget: n }
+    const policy = Object.hasOwn(o, 'data_policy') ? parseDataPolicy(o.data_policy) : null
+    return { advisorMode: o.advisorMode, budgetUnit: o.budgetUnit, animation: o.animation, defaultTaskBudget: n, ...(policy ? { data_policy: policy } : {}) }
   } catch (_) { return null }
 }
 
@@ -367,8 +454,55 @@ export function estimateRequest({ base, key, body, named, version, dev = false, 
 
 
 
+
+export function outcomesRequest({ base, key, version, dev = false, lastOutcome, last_outcome, body }) {
+  const b = baseUrl(base, dev)
+  const outcome = lastOutcomeWire(lastOutcome ?? last_outcome ?? body?.last_outcome)
+  if (b === null || typeof key !== 'string' || key === '' || outcome === null) return null
+  const text = JSON.stringify({ contract_version: 3, last_outcome: outcome })
+  if (new TextEncoder().encode(text).length > OUTCOMES_BODY_BYTES) return null
+  return { url: b + '/claude-code/outcomes', init: { method: 'POST', headers: {
+    'content-type': 'application/json',
+    accept: 'application/json',
+    authorization: 'Bearer ' + key,
+    'x-iq-client': CLIENT_NAME + '/' + (typeof version === 'string' && version !== '' ? version : VERSION),
+  }, body: text } }
+}
+
+
+
+
+export function downgradeRouteRequest(request) {
+  try {
+    const body = JSON.parse(request.init.body)
+    if (!body || typeof body !== 'object' || body.contract_version !== 3 || !body.routing || typeof body.routing !== 'object') return false
+    body.contract_version = 2
+    delete body.routing.last_outcome
+    request.init.body = JSON.stringify(body)
+    return true
+  } catch (_) { return false }
+}
+
+
+function withoutOutcomeFacts(request) {
+  const text = request.init.body
+  if (typeof text !== 'string' || !/"contract_version"\s*:\s*3/.test(text)) return
+  if (downgradeRouteRequest(request)) return
+
+  try {
+    const body = JSON.parse(text)
+    if (body && typeof body === 'object' && body.contract_version === 3 && body.last_outcome && typeof body.last_outcome === 'object') {
+      request.init.body = JSON.stringify({ ...body, last_outcome: { ...body.last_outcome, entries: [] } })
+    }
+  } catch (_) {}
+}
+
+
+
+
 export function applyDataFeaturesPreference(request, usageReporting) {
   request.init.headers['x-iq-data-features'] = usageReporting === 'on' ? 'on' : 'off'
+  if (usageReporting !== 'on') withoutOutcomeFacts(request)
 }
 
 
@@ -413,7 +547,14 @@ export function parseRoute(text) {
   return routeFromJson(responseJson(text))
 }
 
-function routeFromJson(j) {
+
+const ACK_STATUSES = ['queued', 'rejected', 'not_collected']
+function ackFrom(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) && ACK_STATUSES.includes(value.status) && count(value.entries)
+    ? { status: value.status, entries: value.entries } : null
+}
+
+export function routeFromJson(j) {
   if (!j || typeof j !== 'object' || Array.isArray(j) || j.object !== 'iq.claude_code_route') return { ok: false, code: 'malformed' }
   let block = j.claude_code && typeof j.claude_code === 'object' && !Array.isArray(j.claude_code) ? j.claude_code : null
   const hold = block && block.v === 2 ? block.hold : null
@@ -430,6 +571,9 @@ function routeFromJson(j) {
     ...(task ? { task } : {}),
     ...(Object.hasOwn(block || {}, 'hold') ? { hold: Number.isSafeInteger(hold) && hold >= 0 && hold <= MAX_ROUTE_HOLD ? hold : null } : {}),
     ...(Object.hasOwn(block || {}, 'hold_expires_in_seconds') ? { hold_expires_in_seconds: Number.isSafeInteger(expiry) && expiry >= 1 && expiry <= MAX_ROUTE_HOLD_SECONDS ? expiry : null } : {}),
+
+    ...(Object.hasOwn(j, 'decision_ref') ? { decision_ref: isDecisionRef(j.decision_ref) ? j.decision_ref : null } : {}),
+    ...(Object.hasOwn(j, 'last_outcome_ack') ? { last_outcome_ack: ackFrom(j.last_outcome_ack) } : {}),
   }
 }
 
@@ -438,6 +582,19 @@ function errorCodeFromJson(j) {
   const c = j && j.error && typeof j.error === 'object' ? j.error.code : j && j.code
   return typeof c === 'string' ? c : ''
 }
+
+
+
+function errorMessageFromJson(j) {
+  if (!j || typeof j !== 'object') return ''
+  const found = [j.error && typeof j.error === 'object' ? j.error.message : undefined, j.detail,
+    j.detail && typeof j.detail === 'object' ? j.detail.message : undefined, j.message].find((v) => typeof v === 'string')
+  return found === undefined ? '' : found
+}
+
+
+export const CONTRACT_REFUSAL_TEXT = 'Unsupported routing contract version.'
+export const SHARING_REQUIRED_CODE = 'data_sharing_required'
 
 
 export function routingUsage(text) {
@@ -456,6 +613,8 @@ function usageFromJson(j) {
 
 
 
+
+
 export function classifyResponse(res) {
   if (!res || typeof res.status !== 'number') return { kind: 'malformed', code: 'malformed' }
   if (typeof res.text !== 'string' || res.text.length > MAX_RESPONSE_BYTES || new TextEncoder().encode(res.text).length > MAX_RESPONSE_BYTES) return { kind: 'malformed', code: 'response_too_large' }
@@ -465,6 +624,8 @@ export function classifyResponse(res) {
   const usage = usageFromJson(body)
   if (res.status >= 400 && code === FREE_ROUTING.monthlyCode) return { kind: 'free_quota', code, usage }
   if (res.status >= 400 && code === FREE_ROUTING.dailyCode) return { kind: 'free_daily', code, usage }
+  if (res.status === 403 && code === SHARING_REQUIRED_CODE) return { kind: 'sharing_required', code }
+  if (res.status === 400 && errorMessageFromJson(body) === CONTRACT_REFUSAL_TEXT) return { kind: 'contract_unsupported', code: 'contract_unsupported' }
   if ([401, 403].includes(res.status)) return { kind: 'auth_required', code: 'key_rejected' }
   if (res.status === 402) return { kind: 'plan_required', code: 'plan_required' }
   if (LIMIT_AWARE_ENABLED && res.status === 409 && code === 'no_usage_left') return { kind: 'no_usage', code: 'no_usage_left' }
@@ -477,6 +638,17 @@ export function classifyResponse(res) {
     return p.ok ? { kind: 'ok', parsed: p, code: null, usage } : { kind: 'malformed', code: 'malformed' }
   }
   return { kind: 'http', code: res.status >= 500 ? 'http_5xx' : 'http_' + res.status }
+}
+
+
+
+export function classifyOutcomesResponse(res) {
+  if (!res || typeof res.status !== 'number') return { kind: 'malformed', code: 'malformed' }
+  if (res.status >= 200 && res.status < 300) {
+    const body = typeof res.text === 'string' ? responseJson(res.text) : null
+    return { kind: 'ok', code: null, ack: body && typeof body === 'object' ? ackFrom(body.last_outcome_ack) : null }
+  }
+  return classifyResponse(res)
 }
 
 

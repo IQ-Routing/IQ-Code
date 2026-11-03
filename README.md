@@ -1,4 +1,4 @@
-# IQ Code 1.2.4
+# IQ Code 1.2.5
 
 IQ Code is a Claude Code plugin from IQ Routing. With routing on, the band shows one line: `IQ · Sonnet 5.5 · high`. It shows your current model and thinking level, omitting the thinking level when there is none. Routing off hides the band; paused routing shows `IQ · paused (/iq)`. Open `/iq` for Home, Routing, Cost, Plan, and Settings.
 
@@ -89,8 +89,16 @@ To uninstall, see [Uninstall](#uninstall).
 | `/iq-budget <amount> usd` | Set a measured API-equivalent dollar budget. |
 | `/iq-budget off` | Clear the budget. |
 | `/iq-budget status` | Check the budget. |
+| `/iq-goal 3h` or `/iq-goal 90m` | Estimate the whole session by that time from now. |
+| `/iq-goal 40 prompts` | Estimate the whole session through 40 finished prompts in total. |
+| `/iq-goal off` | Clear the session goal. |
+| `/iq-goal status` | Check the whole-session estimate. |
 
 `/iq-budget <amount> usd` sets a limit in API-equivalent dollars for your measured spend. When spend nears or reaches the limit, you see one short line and `/iq` shows the budget's status. Nothing else changes: the session continues, and the budget does not change the model. The limit stays until `/iq-budget off`, or until you start a new session.
+
+After five finished prompts, Home, Cost and `/iq-route status` show this session's measured median per prompt, split into prompts with helpers and prompts alone. Empty groups are omitted.
+
+`/iq-goal` accepts either time or prompts. Its total includes all measured session spend, including before the goal was set. Time goals use measured active-hour pace; prompt goals use this session's median prompt costs, weighted by its helper share when known. Until two prompts finish (and a pace exists for a time goal), it shows `estimate after a few prompts`. With a goal set, a dollar budget covers the whole session and is at risk when 80% is spent or the goal estimate exceeds its limit. Without a goal, the budget keeps its existing behavior. Goals carry across compaction and resume of the same session; a new session starts without one.
 
 ## Settings
 
@@ -135,6 +143,8 @@ With a usable IQ key, IQ Code reads session defaults from IQ through the body-fr
 With routing on, requests go to `https://gateway.iq-routing.com/v1`. Routing sends the prompt as submitted, including pasted text, after a best-effort scrub and removal of known host context. Recent submitted prompts from this session share a limit of about 8,000 tokens with the current prompt; a long prompt is cut in the middle. Requests also include model, thinking-level and agent-type labels, and conversation size and cache timing facts. With routing on, requests also include IQ's last rating of the current task, how many turns that rating has held and where it came from, this session's prompt count, its idle time in seconds, and counts of its recent activity, worked out on your machine: steps, files edited, helper agents, output size, shared and production-type actions and how many prompts ago they ran, whether a person approved them, and undo signals such as an aborted turn. These are numbers and one-letter codes only, never the commands, file names, paths or output. Pasted files, logs, and tool output can be included in the submitted text. The model-written subagent brief can also quote files or tool output. With routing on, the scrubbed subagent brief (at most 16,000 characters) is sent to IQ. Subagent tasks are rated while routing is on; `/iq-route subagents off` stops that for the session. Secret filtering is best-effort and can miss secrets; avoid putting secrets in prompts or subagent tasks. To rate a prompt, IQ may send a short excerpt to OpenAI: recent messages cut short plus your latest prompt, about 5,200 characters at most, or for a subagent the task description, up to about 2,000 characters. Some requests skip this step, IQ does not store the excerpt, and OpenAI handles it under its API terms.
 
 In `/iq` Settings, “Share usage facts” controls whether IQ may keep derived numbers about routed requests without prompt text. IQ Code sends the choice on each routing request (`X-IQ-Data-Features: on` or `off`), and IQ keeps these facts only when it is on. It is on by default.
+
+Share usage facts also covers usage numbers for each routed prompt and, on Team and Enterprise, daily totals even with routing off. Never text. A workspace can require it, and IQ Code tells you first.
 
 Session cost and pace are measured locally from reported usage. IQ Code does not request server forecasts for these measured sessions. Pace appears after three minutes of active time; a partial spend total carries a `+` when a call could not be fully priced.
 

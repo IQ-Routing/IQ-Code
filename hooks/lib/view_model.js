@@ -20,7 +20,7 @@ const isStr = (x) => typeof x === 'string' && x !== ''
 export const FIVE_HOUR_MS = 5 * 3600 * 1000
 export const WEEK_MS = 7 * 24 * 3600 * 1000
 
-export const DEFAULT_SETTINGS = { advisorMode: 'keep', budgetUnit: 'usd', animation: true, subagentRouting: FORCE_SERVER, forecastSource: FORCE_SERVER ? 'server' : 'local', planType: 'auto', usageReporting: 'on', planTier: 'unknown', allowFable: false, fableBilling: 'auto', keepRoutingOn: false, authBlocked: false, routingEligible: true }
+export const DEFAULT_SETTINGS = { advisorMode: 'keep', budgetUnit: 'usd', animation: true, subagentRouting: FORCE_SERVER, forecastSource: FORCE_SERVER ? 'server' : 'local', agentRunsForecast: false, planType: 'auto', usageReporting: 'on', planTier: 'unknown', allowFable: false, fableBilling: 'auto', keepRoutingOn: false, authBlocked: false, routingEligible: true }
 DEFAULT_SETTINGS.defaultTaskBudget = null
 
 
@@ -40,6 +40,7 @@ export function cleanSettings(s) {
     authBlocked: o.authBlocked === true,
     routingEligible: typeof o.routingEligible === 'boolean' ? o.routingEligible : true,
     forecastSource: FORCE_SERVER || o.forecastSource === 'server' ? 'server' : 'local',
+    agentRunsForecast: o.agentRunsForecast === true,
     planType: ['api', 'subscription'].includes(o.planType) ? o.planType : 'auto',
     usageReporting: storedUsageReporting(s),
     planTier: ['pro', 'max', 'team_standard', 'team_premium', 'enterprise'].includes(o.planTier) ? o.planTier : 'unknown',

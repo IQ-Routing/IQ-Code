@@ -1,3 +1,4 @@
+import { sessionOutlook } from './goal.js'
 import { newMeasuredLedger, addMeasured, measuredSnapshot } from './measured_cost.js'
 
 
@@ -38,6 +39,7 @@ export const isHumanKind = (kind) => HUMAN_KINDS.has(kind)
 
 export function newTracker() {
   return {
+    goal: null,
     costCalls: [],
     costSources: new Map(),
     costSourcesMissing: new Map(),
@@ -92,6 +94,7 @@ function newSegment(idx, nowMs, human) {
     advisorUnpriced: 0,
     mainCalls: 0,
     helperCalls: 0,
+    startedHelpers: false,
     helperUsd: 0,
     lastEstimate: null,
     completed: false,
@@ -234,6 +237,7 @@ export function onStepStart(T, a) {
       if (T.helpers.size >= MAX_HELPERS) pruneHelpers(T, a.nowMs)
       h = { home: T.cur ? T.cur.idx : 0, homeSeg: T.cur, firstMs: a.nowMs, lastMs: a.nowMs, done: false }
       T.helpers.set(a.agentId, h)
+      if (h.homeSeg) h.homeSeg.startedHelpers = true
     } else {
       h.done = false
       h.lastMs = a.nowMs
@@ -382,6 +386,7 @@ export function bindCostSource(T, agentId, { seg = T.cur, rec = null } = {}) {
     if (!binding.rec && rec) binding.rec = rec
     if (!binding.seg && seg) binding.seg = seg
   }
+  if (binding.seg) binding.seg.startedHelpers = true
   return binding
 }
 
@@ -580,23 +585,36 @@ export function onTurnComplete(T, a) {
 
 
 
-export function sessionMeter(meter, T) {
-  const row = (s) => ({ idx: s.idx, at_ms: s.startMs, usd: s.measured.calls > 0 ? s.measured.paid_usd : s.usd, calls: s.k,
+
+
+export function finishedPromptSeries(T) {
+  if (!T.measured) return []
+  const segments = new Set([...(T.recent || []), T.cur, ...(T.costCalls || []).map((c) => c.seg)].filter(Boolean))
+  const boot = Array.isArray(T.boot?.promptSeries) ? T.boot.promptSeries : []
+  const offset = Number(T.boot?.humanPrompts) || 0
+  return boot.concat([...segments].filter((s) => s.human && s.completed && s.measured?.calls > 0 && s.measured.paid_complete !== false)
+    .sort((a, b) => a.idx - b.idx).map((s) => [s.idx + offset, s.measured.paid_usd, s.startedHelpers === true || s.helperCalls > 0]))
+}
+
+export function sessionMeter(meter, T, nowMs = Date.now()) {
+  const series = finishedPromptSeries(T)
+  const goalOutlook = T.measured ? sessionOutlook({ goal: T.goal, measured: { ...T.measured, elapsed_ms: T.activeMs, paid_complete: T.measured.paid_complete && !(T.resumed && !T.boot) }, series, nowMs, floor: T.resumed && !T.boot }) : null
+  const row = (s) => ({ idx: s.idx, at_ms: s.startMs, usd: s.measured?.calls > 0 ? s.measured.paid_usd : s.usd, calls: s.k,
     helper_usd: s.helperUsd, helper_calls: s.helperCalls, unpriced: s.unpriced, advisorUnpriced: s.advisorUnpriced,
     completed: s.completed, estimate: s.lastEstimate ? { ...s.lastEstimate } : null })
-  const segments = T.cur ? T.recent.concat([T.cur]) : T.recent
+  const segments = T.cur ? (T.recent || []).concat([T.cur]) : (T.recent || [])
   const prompts = segments.filter((s) => s.human).slice(-PROMPT_HISTORY_CAP).reverse().map(row)
   const last = !T.turnOpen && !T.pending && T.cur && T.cur.human && T.cur.completed ? row(T.cur) : null
-  return { ...meter, prompt: meter.prompt ? { ...meter.prompt, measured: T.cur ? measuredSnapshot(T.cur.measured) : null,
-    spend_usd: T.cur?.measured.calls > 0 ? T.cur.measured.paid_usd : meter.prompt.spend_usd, helper_usd: T.cur ? T.cur.helperUsd : 0,
+  return { ...meter, prompt: meter.prompt ? { ...meter.prompt, measured: T.cur?.measured ? measuredSnapshot(T.cur.measured) : null,
+    spend_usd: T.cur?.measured?.calls > 0 ? T.cur.measured.paid_usd : meter.prompt.spend_usd, helper_usd: T.cur ? T.cur.helperUsd : 0,
     helper_calls: T.cur ? T.cur.helperCalls : 0, unpriced: T.cur ? T.cur.unpriced : 0, advisorUnpriced: T.cur ? T.cur.advisorUnpriced : 0 } : null,
 
 
 
-    session: { ...meter.session, usd: T.measured.calls > 0 ? T.measured.paid_usd : meter.session?.usd, prompts, last_prompt: last, measured: T.measured.calls > 0 ? { ...measuredSnapshot(T.measured), started_at_ms: T.measuredStartMs, elapsed_ms: T.activeMs, paid_complete: T.measured.paid_complete && !(T.resumed && !T.boot),
-      rows: segments.filter((s) => s.measured.calls > 0).slice(-PROMPT_HISTORY_CAP).reverse()
+    session: { ...meter.session, prompt_series: series, goal_outlook: goalOutlook, usd: T.measured?.calls > 0 ? T.measured.paid_usd : meter.session?.usd, prompts, last_prompt: last, measured: T.measured?.calls > 0 ? { ...measuredSnapshot(T.measured), started_at_ms: T.measuredStartMs, elapsed_ms: T.activeMs, paid_complete: T.measured.paid_complete && !(T.resumed && !T.boot),
+      rows: segments.filter((s) => s.measured?.calls > 0).slice(-PROMPT_HISTORY_CAP).reverse()
         .map((s) => ({ idx: s.idx, at_ms: s.startMs, completed: s.completed, ...measuredSnapshot(s.measured) })) } : null, unpriced: T.unpriced, advisorUnpriced: T.advisorUnpriced, resumed: T.resumed === true && !T.boot,
-      subagents: [...T.subagentTotals.values()].map((s) => ({ ...s })), omitted_subagents: T.omittedSubagents } }
+      subagents: [...(T.subagentTotals?.values() || [])].map((s) => ({ ...s })), omitted_subagents: T.omittedSubagents } }
 }
 
 

@@ -23,6 +23,10 @@ const count = (n, cap = POLICY.countCap) => Math.floor(clamp(n, 0, cap))
 const distance = n => Number.isInteger(n) && n >= 0 ? Math.min(n, POLICY.maxPromptDistance) : null
 const known = v => v && typeof v === 'object' && !Array.isArray(v)
 export const tierOf = score => score >= 7 ? 'complex' : score >= 4 ? 'medium' : 'simple'
+
+export function newAgentRunState(measured = null) { return { runId: null, seq: 0, remainingLikelyUsd: null, disabled: false, startBody: null, pending: [],
+  refs: new Set(), reportedTotal: 0, queuedTotal: 0, resumeNeeded: false, resumeOf: null, limits: null,
+  observed: null } }
 export function newWork() { return { turns: 0, steps: 0, edits: 0, agents: 0, out: 0, f2: 0, f3: 0, k1: null, k2: null, k3: null, attended: 0, outputTokens: 0 } }
 export function requestFacts(belief = {}, work = {}, { idleS = 0, undo = 0, prompts = 0 } = {}) {
 

@@ -8,7 +8,9 @@ const patch = JSON.parse(process.argv[2]);
 const leaseMode = ['acquire', 'release'].includes(process.argv[3]);
 const fileMode = process.argv[3] === 'file' || leaseMode;
 const home = process.argv[4] || path.resolve(target, fileMode ? '../../../..' : '../../..');
-const relative = fileMode ? '.claude/iq/router/sessions.json' : '.claude/iq/settings.json';
+const candidate = process.argv[5];
+const runFile = typeof candidate === 'string' && /^\.claude\/iq\/router\/agent-run-[A-Za-z0-9_-]{1,128}\.json$/.test(candidate);
+const relative = fileMode && runFile ? candidate : fileMode ? '.claude/iq/router/sessions.json' : '.claude/iq/settings.json';
 if (path.resolve(target) !== path.resolve(home, relative)) process.exit(1);
 let lock = target + '.lock', reclaim = lock + '.reclaim';
 const directories = [];
@@ -188,7 +190,7 @@ function fileTransaction() {
     if (recovered && patch.usageReporting !== 'on') merged.usageReporting = 'off';
     delete merged.subagentRouting;
     replacePrivate(target, JSON.stringify(merged, null, 1) + '\n');
-    process.stdout.write(JSON.stringify(Object.fromEntries(['keepRoutingOn', 'authBlocked', 'routingEligible', 'usageReporting'].filter(key => Object.hasOwn(merged, key)).map(key => [key, merged[key]]))));
+    process.stdout.write(JSON.stringify(Object.fromEntries(['keepRoutingOn', 'authBlocked', 'routingEligible', 'usageReporting', 'data_policy', 'data_policy_key'].filter(key => Object.hasOwn(merged, key)).map(key => [key, merged[key]]))));
   } finally {
     fs.closeSync(fd);
     checkDirectories();
@@ -201,12 +203,14 @@ function fileTransaction() {
 
 
 export const SETTINGS_PYTHON_TRANSACTION = String.raw`
-import base64, hashlib, json, os, stat, sys, time
+import base64, hashlib, json, os, re, stat, sys, time
 target, raw_patch = sys.argv[1:3]
 patch = json.loads(raw_patch)
 lease_mode = len(sys.argv) > 3 and sys.argv[3] in ('acquire', 'release')
 file_mode = len(sys.argv) > 3 and (sys.argv[3] == 'file' or lease_mode)
-relative = '.claude/iq/router/sessions.json' if file_mode else '.claude/iq/settings.json'
+candidate = sys.argv[5] if len(sys.argv) > 5 else ''
+run_file = re.fullmatch(r'\.claude/iq/router/agent-run-[A-Za-z0-9_-]{1,128}\.json', candidate) is not None
+relative = candidate if file_mode and run_file else '.claude/iq/router/sessions.json' if file_mode else '.claude/iq/settings.json'
 home = sys.argv[4] if len(sys.argv) > 4 else os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(target) if file_mode else target)))
 if os.path.abspath(target) != os.path.abspath(os.path.join(home, relative)):
     sys.exit(1)
@@ -439,7 +443,7 @@ try:
                 merged['usageReporting'] = 'off'
             merged.pop('subagentRouting', None)
             replace_private(name, (json.dumps(merged, indent=1, ensure_ascii=False) + '\n').encode('utf-8'))
-            reply = {key: merged[key] for key in ('keepRoutingOn', 'authBlocked', 'routingEligible', 'usageReporting') if key in merged}
+            reply = {key: merged[key] for key in ('keepRoutingOn', 'authBlocked', 'routingEligible', 'usageReporting', 'data_policy', 'data_policy_key') if key in merged}
         if not lease_mode:
             sys.stdout.write(json.dumps(reply, ensure_ascii=False))
     finally:
@@ -520,7 +524,7 @@ async function transaction(access, home, relative, patch, processEnv, request) {
   const windows = /^[A-Za-z]:[\\/]/.test(home)
   const target = fileIn(home, relative)
   const leaseMode = ['acquire', 'release'].includes(request?.op)
-  const args = [target, JSON.stringify(patch), leaseMode ? request.op : request ? 'file' : 'settings', home]
+  const args = [target, JSON.stringify(patch), leaseMode ? request.op : request ? 'file' : 'settings', home, relative]
   const candidates = (windows ? windowsNodes(home) : ['/opt/homebrew/bin/node', '/usr/local/bin/node', '/usr/bin/node'])
     .map(path => [path, '-e', SETTINGS_TRANSACTION, ...args])
   if (!windows) candidates.push(...['/usr/bin/python3', '/usr/local/bin/python3', '/opt/homebrew/bin/python3']
@@ -585,7 +589,7 @@ async function hostSettingsWrite(access, target, changes) {
   if (recovered && changes.usageReporting !== 'on') merged.usageReporting = 'off'
   delete merged.subagentRouting
   await access.write(target, JSON.stringify(merged, null, 1) + '\n')
-  return Object.fromEntries(['keepRoutingOn', 'authBlocked', 'routingEligible', 'usageReporting'].filter(key => Object.hasOwn(merged, key)).map(key => [key, merged[key]]))
+  return Object.fromEntries(['keepRoutingOn', 'authBlocked', 'routingEligible', 'usageReporting', 'data_policy', 'data_policy_key'].filter(key => Object.hasOwn(merged, key)).map(key => [key, merged[key]]))
 }
 
 export async function writeSettingsStore(access, home, changes, processEnv) {
@@ -629,11 +633,11 @@ export async function withSessionStoreLock(access, home, action, processEnv, sti
 
 
 export async function fileStoreTransaction(access, home, request, processEnv) {
-  if (!request || request.path !== SESSION_FILE || !['snapshot', 'compare'].includes(request.op) ||
+  if (!request || !(request.path === SESSION_FILE || /^\.claude\/iq\/router\/agent-run-[A-Za-z0-9_-]{1,128}\.json$/.test(request.path)) || !['snapshot', 'compare'].includes(request.op) ||
       !Number.isSafeInteger(request.maxBytes) || request.maxBytes < 1 || request.maxBytes > 1048576 ||
       (request.op === 'compare' && (typeof request.text !== 'string' || request.text.length > request.maxBytes ||
         typeof request.backup !== 'boolean' || request.expectedVersion !== null && !/^[a-f0-9]{64}$/.test(request.expectedVersion)))) throw new Error('settings_transaction_failed')
-  const result = await transaction(access, home, SESSION_FILE, {}, processEnv, request)
+  const result = await transaction(access, home, request.path, {}, processEnv, request)
   if (request.op === 'compare' && result.committed === true) return result
   if ((request.op === 'compare' && result.committed !== false) ||
       (result.oversized !== undefined && (result.oversized !== true || result.base64 !== '' || typeof result.version !== 'string')) ||

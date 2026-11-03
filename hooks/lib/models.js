@@ -174,6 +174,13 @@ export function familyOf(id) {
   return c.startsWith('claude-') && c !== 'claude-other' ? c.slice(7) : null
 }
 
+
+export function knownFamily(name) {
+  return typeof name === 'string' && Object.prototype.hasOwnProperty.call(FAMILY_RANK, name) ? name : null
+}
+
+const SEAT_LIMIT_CODES = ['seat_model_limit', 'seat_model_limit_none_lower']
+
 export function rankOf(id) {
   const f = familyOf(id)
   return f === null ? null : FAMILY_RANK[f]
@@ -248,5 +255,7 @@ export function validateAnswer(block, named) {
   const effort = named.effortExplicit === true ? capEffort(block.effort, named.effort) : block.effort
   return { ok: true, model, effort: supportedEffort(model, effort), stay: block.stay, reason: block.reason_code,
     ...(typeof block.keep === 'boolean' ? { keep: block.keep } : {}),
+
+    ...(SEAT_LIMIT_CODES.includes(block.reason_code) && knownFamily(block.capped_family) ? { cappedFamily: block.capped_family } : {}),
     ...(typeof block.cache_advantage_usd === 'number' && Number.isFinite(block.cache_advantage_usd) && block.cache_advantage_usd >= 0 ? { cacheAdvantageUsd: block.cache_advantage_usd } : {}) }
 }

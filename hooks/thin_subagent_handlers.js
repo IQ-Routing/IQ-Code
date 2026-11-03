@@ -56,7 +56,7 @@ const truthy = (v) => typeof v === 'string' && v !== '' && !['0', 'false', 'off'
 
 const subagentsOn = () => State.getSetting('subagentRouting') === true
 const startAgain = () => State.setSetting('subagentRouting', true)
-export function registerThinSubagents(registerHook, ctx, enabled) {
+export function registerThinSubagents(on, ctx, enabled) {
   let agents = new Map()
   let failures = 0
   let pendingPlans = new Set()
@@ -71,27 +71,27 @@ export function registerThinSubagents(registerHook, ctx, enabled) {
     const agent = agents.get(id)
     if (agent) agent.idle = true
   }
-  registerHook('session.start', { isInteractive: [true, false] }, async ($, e, next) => {
+  on('session.start', { isInteractive: [true, false] }, async ($, e, next) => {
     agents = new Map(); pendingPlans = new Set(); failures = 0; interactive = e.isInteractive === true; aliasNoticeShown = false
     if (enabled()) startAgain()
     return next(e)
   })
 
-  registerHook('session.end', { reason: /./ }, async ($, e, next) => {
+  on('session.end', { reason: /./ }, async ($, e, next) => {
     if (enabled() && (e.reason === 'clear' || e.reason === 'resume')) startAgain()
     return next(e)
   })
 
 
-  registerHook('turn.complete', { agentId: /./ }, async ($, e, next) => {
+  on('turn.complete', { agentId: /./ }, async ($, e, next) => {
     if (e.agentId) markIdle(e.agentId)
     return next(e)
   })
-  registerHook('classic.SubagentStop', {}, async ($, e, next) => {
+  on('classic.SubagentStop', {}, async ($, e, next) => {
     if (e.agent_id) markIdle(e.agent_id)
     return next(e)
   })
-  registerHook('command.run', { command: 'iq-route', args: /^\s*subagents\b/i }, async ($, e, next) => {
+  on('command.run', { command: 'iq-route', args: /^\s*subagents\b/i }, async ($, e, next) => {
     if (!enabled()) return next(e)
     if (!e.origin || !['composer', 'bridge'].includes(e.origin.kind)) return {}
     if (!interactive && !(await safe($.session.surfaces()))?.length) return {}
@@ -101,7 +101,7 @@ export function registerThinSubagents(registerHook, ctx, enabled) {
     try { $.ui.invalidate('ui.render') } catch (_) {}
     return { text: word === 'on' ? SUB_TEXT.pubOn : SUB_TEXT.pubOff }
   })
-  registerHook('agent.spawn', { subagentType: /./ }, async ($, e, forward) => {
+  on('agent.spawn', { subagentType: /./ }, async ($, e, forward) => {
     const resuming = e.resume?.agentId && agents.get(e.resume.agentId)
     if (resuming) activate(e.resume.agentId, resuming)
     if (!enabled()) return forward(e)
@@ -305,7 +305,7 @@ export function registerThinSubagents(registerHook, ctx, enabled) {
           noteRoutingUsage(r, classified.usage, nowMs)
           if ((SAVINGS_MODES_ENABLED || USAGE_REPORTS_ENABLED) && classified.kind === 'ok' && classified.usage) {
             if (ctx.noteUsageEntitlement) ctx.noteUsageEntitlement(key.trim(), classified.usage.allowance !== 100)
-            if (classified.usage.allowance === 100) { classified.kind = 'plan_required'; classified.code = 'plan_required' }
+            if (SAVINGS_MODES_ENABLED && classified.usage.allowance === 100) { classified.kind = 'plan_required'; classified.code = 'plan_required' }
           }
           const replySequence = noteRoutingReply(r, classified.kind, classified.kind === 'ok' && validateAnswer(classified.parsed?.block, { model: base, effort, modelExplicit }).ok)
           metadata.reason = classified.kind
@@ -325,6 +325,9 @@ export function registerThinSubagents(registerHook, ctx, enabled) {
               try { void safe($.ui.log(lineFor(rec, nowMs, r))) } catch (_) {}
             }
           } else if (classified.kind === 'rate_limited') { metadata.outcome = 'paused'; r.backoffUntil = nowMs + 600000 }
+
+
+          else if (classified.kind === 'sharing_required') metadata.outcome = 'paused'
           else failures += 1
         } else { metadata.reason = 'main_off'; metadata.outcome = 'off' }
       } else { metadata.reason = key ? 'destination_unavailable' : 'no_key'; metadata.outcome = key ? 'failed' : 'off' }
@@ -416,7 +419,7 @@ export function registerThinSubagents(registerHook, ctx, enabled) {
       } catch (_) {}
     }
   })
-  registerHook('turn.step', { model: /./ }, async function* ($, e, next) {
+  on('turn.step', { model: /./ }, async function* ($, e, next) {
     if (!e.agentId) return yield* next(e)
     const agent = agents.get(e.agentId)
     if (!agent) return yield* next(e)

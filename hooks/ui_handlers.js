@@ -17,10 +17,10 @@ import { safeErr, scrub, destinationFrom, displayText } from './lib/iq_client.js
 import { VERSION } from './lib/pins.js'
 import { authCommandMatches } from './lib/login_pane.js'
 import { BROWSER_LOGIN_ENABLED, KEEP_ROUTING_ON_ENABLED } from './lib/release_flags.js'
-import { readKey, trafficOff, trustedSettingsHome, writeTrustedSettings, HELPER_PROCESS_ENV } from './lib/traffic.js'
+import { readKey, trustedSettingsHome, writeTrustedSettings, HELPER_PROCESS_ENV } from './lib/traffic.js'
 
 import { cleanFields, issueUrl, SUPPORT_EMAIL } from './lib/feedback.js'
-import { SAVINGS_MODES_ENABLED, USAGE_REPORTS_ENABLED, LIMIT_AWARE_ENABLED } from './lib/usage_flags.js'
+import { SAVINGS_MODES_ENABLED, LIMIT_AWARE_ENABLED } from './lib/usage_flags.js'
 import { receiptBillingTurn, receiptBillingTotals, windowReset } from './lib/format.js'
 import { receiptText } from './lib/receipt.js'
 import { savingsModes } from './lib/savings_modes.js'
@@ -117,10 +117,10 @@ function newUi() {
   }
 }
 
-export function registerUi(registerHandler, host) {
+export function registerUi(on, host) {
   H = host
 
-  registerHandler('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (!H.ready() || U.quiet) return next(e)
     if (!H.interactive() && !(await ensureInteractive($))) return next(e)
     try {
@@ -131,7 +131,7 @@ export function registerUi(registerHandler, host) {
     }
   })
 
-  registerHandler('ui.render', { component: 'Pane', requestId: 'iq' }, async ($, e, next) => {
+  on('ui.render', { component: 'Pane', requestId: 'iq' }, async ($, e, next) => {
     try {
       return await drawPane($, e, next)
     } catch (err) {
@@ -140,14 +140,14 @@ export function registerUi(registerHandler, host) {
     }
   })
 
-  registerHandler('ui.render', { component: 'Pane', requestId: 'feedback' }, async ($, e, next) => {
+  on('ui.render', { component: 'Pane', requestId: 'feedback' }, async ($, e, next) => {
     try {
       return drawFeedback($, e, next)
     } catch (_) {
       return next(e)
     }
   })
-  registerHandler('ui.render', { component: 'Pane', requestId: 'iq-receipt' }, async ($, e, next) => {
+  on('ui.render', { component: 'Pane', requestId: 'iq-receipt' }, async ($, e, next) => {
     if (!SAVINGS_MODES_ENABLED || !U.receipt) return next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
     return Box({ flexDirection: 'column', children: [Text({ children: U.receipt }),
@@ -157,7 +157,7 @@ export function registerUi(registerHandler, host) {
       } })] })
   })
 
-  registerHandler('ui.render', { component: 'Spinner' }, async ($, e, next) => {
+  on('ui.render', { component: 'Spinner' }, async ($, e, next) => {
     try {
       return await drawSpinner($, e, next)
     } catch (err) {
@@ -166,7 +166,7 @@ export function registerUi(registerHandler, host) {
     }
   })
 
-  registerHandler('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
+  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     try {
       return await drawCard($, e, next, 'assistant')
     } catch (err) {
@@ -175,7 +175,7 @@ export function registerUi(registerHandler, host) {
     }
   })
 
-  registerHandler('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
+  on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
     try {
       return await drawCard($, e, next, 'tool')
     } catch (err) {
@@ -184,7 +184,7 @@ export function registerUi(registerHandler, host) {
     }
   })
 
-  registerHandler('ui.render', { component: 'ToolGroup' }, async ($, e, next) => {
+  on('ui.render', { component: 'ToolGroup' }, async ($, e, next) => {
     try {
       return await drawCard($, e, next, 'tool')
     } catch (err) {
@@ -193,7 +193,7 @@ export function registerUi(registerHandler, host) {
     }
   })
 
-  registerHandler('ui.render', { component: 'TurnDuration' }, async ($, e, next) => {
+  on('ui.render', { component: 'TurnDuration' }, async ($, e, next) => {
     try {
       return await drawTurn($, e, next)
     } catch (err) {
@@ -202,7 +202,7 @@ export function registerUi(registerHandler, host) {
     }
   })
 
-  registerHandler('ui.render', { component: 'InfoNotice' }, async ($, e, next) => {
+  on('ui.render', { component: 'InfoNotice' }, async ($, e, next) => {
     try {
       return await drawNotice($, e, next)
     } catch (err) {
@@ -211,7 +211,7 @@ export function registerUi(registerHandler, host) {
     }
   })
 
-  registerHandler('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
+  on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
     try {
       return await drawHint($, e, next)
     } catch (err) {
@@ -220,7 +220,7 @@ export function registerUi(registerHandler, host) {
     }
   })
 
-  registerHandler('command.run', { command: 'iq' }, async ($, e, next) => {
+  on('command.run', { command: 'iq' }, async ($, e, next) => {
     if (BROWSER_LOGIN_ENABLED && KEEP_ROUTING_ON_ENABLED && authCommandMatches(e.args)) return next(e)
     if (typeof e.args === 'string' && e.args.trim() === 'feedback') return onFeedback($)
     if (SAVINGS_MODES_ENABLED && typeof e.args === 'string' && e.args.trim().toLowerCase() === 'receipt') return onReceipt($)
@@ -422,6 +422,8 @@ async function ensureInteractive($) {
 async function persistSetting($, key, value) {
   if (!Object.prototype.hasOwnProperty.call(DEFAULT_SETTINGS, key)) return
   if (key === 'keepRoutingOn' && value !== false && !(H.keepRoutingEnabled && H.keepRoutingEnabled())) return
+
+  if (key === 'usageReporting' && value !== 'on' && STATE.sharingRequired()) return
   const cleaned = cleanSettings({ ...STATE.getView().settings, [key]: value })
   const io = { home: () => userHome($), readSettings: (source) => $.settings.read({ source }), exists: (path) => $.fs.exists(path),
     read: (path) => $.fs.read(path), write: (path, text) => $.fs.write(path, text), run: (argv, init) => $.process.run(argv, init) }
@@ -493,6 +495,7 @@ function currentView(nowMs, working, sessionModel) {
   })
   U.settings = cleanSettings(view.settings)
   if (U.settings.animation === false) stopMarks()
+  view.sharing = STATE.getSharing()
   if (typeof H.usageState === 'function') view.savings = H.usageState(nowMs)
   if (LIMIT_AWARE_ENABLED && typeof H.limitState === 'function') view.limitFacts = H.limitState(nowMs)
   if (LIMIT_AWARE_ENABLED && view.savings && view.savings.billingReceipt) view.billingReceipt = view.savings.billingReceipt
@@ -752,12 +755,6 @@ async function drawPane($, e, next) {
   const surface = e.surface
   const nowMs = await $.clock.now()
   const view = currentView(nowMs, false, await sessionModelOf($))
-  if (USAGE_REPORTS_ENABLED && view.savings && view.savings.reportingActive) {
-    const access = { configured: () => H.pluginKey ? H.pluginKey() : undefined, home: async () => U.home,
-      exists: (path) => $.fs.exists(path), read: (path) => $.fs.read(path), user: () => $.settings.read({ source: 'user' }),
-      nonessential: () => $.env.get('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'), disabled: () => $.env.get('IQ_ROUTER_DISABLED') }
-    view.savings.reportingActive = !(await trafficOff(access)) && typeof H.paidForKey === 'function' && H.paidForKey(await readKey(access))
-  }
   const model = skinTabs({
     meter: H.meter(false),
     routingState: H.routing(),

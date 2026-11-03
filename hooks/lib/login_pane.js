@@ -1,7 +1,7 @@
 export const ACTIVATION_URL = 'https://iq-routing.com/iq-code/activate'
 
 export const LOGIN_CONSENT = [
-  "Connect IQ Code. On Personal, Team or Enterprise, this turns routing on for this session. With routing on, IQ receives the prompt as submitted, including pasted text, and recent submitted prompts after a best-effort scrub and removal of known host context, plus scrubbed subagent briefs. Your model tokens still go straight to Anthropic on your plan.",
+  "Connect IQ Code. On Personal, Team or Enterprise, this turns routing on for this session. With routing on, IQ receives the prompt as submitted, including pasted text, and recent submitted prompts after a best-effort scrub and removal of known host context, plus scrubbed subagent briefs.",
   "Connecting also turns on Keep routing on for future interactive sessions on this device. It stays on until you use `/iq-route off`, turn off Keep routing on in `/iq Settings`, or use `/iq logout`. Kill switches and plan restrictions still apply. Free connections do not enable IQ Code routing; it requires Personal or higher.",
   "On a paid IQ plan, IQ Code sends measured usage numbers (token counts, API-equivalent cost and model) to IQ while routing is on. Usage reports never include prompts, answers, files or other content. Usage reporting defaults on for paid plans; turn it off on this device in `/iq Settings`. An existing off setting stays off.",
   "Your IQ Code login key lasts 90 days, then you must reconnect. Approve only if you started `/iq login` on your own device.",

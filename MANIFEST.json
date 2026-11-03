@@ -1,7 +1,7 @@
 {
   "version": 1,
   "pluginId": "iq-code@iq-routing",
-  "productVersion": "1.2.4",
+  "productVersion": "1.2.5",
   "forecastSource": "server",
   "files": [
     {
@@ -11,8 +11,8 @@
     },
     {
       "path": ".claude-plugin/plugin.json",
-      "bytes": 971,
-      "sha256": "3ff5a9298691356c74b2cb969191cf710bee54155a9697c9f4c0fbf4df57e0a4"
+      "bytes": 959,
+      "sha256": "04036b8d9110af80705c423866c4023c30c1bc982c126a7b44c082b177de1d8d"
     },
     {
       "path": ".gitattributes",
@@ -46,8 +46,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 18559,
-      "sha256": "59297b1af27516aad8a680736a4816b6a3f02ca0d8b16694f528ff3d9f68084a"
+      "bytes": 19819,
+      "sha256": "7fee29f5db3f05175db736bf5331daa92b5cc0ed047c80c5a3de730f6dcf4a42"
     },
     {
       "path": "data/logo_frames.json",
@@ -100,9 +100,24 @@
       "sha256": "98aa9423fc48959993fa595ea0f0ea16800476422ad2553e62c2b727030d2249"
     },
     {
+      "path": "hooks/goal_handlers.js",
+      "bytes": 2669,
+      "sha256": "1df3348915c3851f7458c17784199d61a61a492edd91576c3c986a88a3f44661"
+    },
+    {
       "path": "hooks/hooks.json",
       "bytes": 35,
       "sha256": "b6e8720c937b1a4ee1ee389fa5d9b5a22df25298241f701bb484d28f431f5153"
+    },
+    {
+      "path": "hooks/lib/agent_run_store.js",
+      "bytes": 3906,
+      "sha256": "0de9c080614afc9b7e00403f9851d21b67cca5b243622fa7d3e68e12cfad5a6b"
+    },
+    {
+      "path": "hooks/lib/agent_runs.js",
+      "bytes": 11231,
+      "sha256": "6fce7c576317fc25ff47bc7c18645a966ff4f31de77d07b931ce6eed55fb31fe"
     },
     {
       "path": "hooks/lib/auth.js",
@@ -120,6 +135,16 @@
       "sha256": "025e5c19b2fe22de3b2fc9b8b4ad33dc2aa751a77d294bbddb3be10d5845e4e3"
     },
     {
+      "path": "hooks/lib/cost_ask.js",
+      "bytes": 5509,
+      "sha256": "ea410fa2a05fb8f249996dacbf3be8dfa11f501e0b1b2390c6fa6e45a326c14f"
+    },
+    {
+      "path": "hooks/lib/data_notices.js",
+      "bytes": 3012,
+      "sha256": "a0850ce281f2e01c6016ac5c4034aa9f91186005ad00c9cba5db7919235deb8b"
+    },
+    {
       "path": "hooks/lib/fast_mode.js",
       "bytes": 1581,
       "sha256": "a814476407672624dff66a488b73d9206f397c7da63bd3b488d72cf4f2507099"
@@ -131,13 +156,18 @@
     },
     {
       "path": "hooks/lib/format.js",
-      "bytes": 16816,
-      "sha256": "4bf16e30b1d4e7cfd00b6391eb1afe40cbc6cf70655f089784d0d8960fbcae00"
+      "bytes": 18200,
+      "sha256": "360808273edecb318cd1c3fc13ed957bb9b69d723fcdf8af763ccb3dabce7454"
+    },
+    {
+      "path": "hooks/lib/goal.js",
+      "bytes": 3224,
+      "sha256": "f4d34d8b55ae983be24001b248abc34c6eddbe733745b23a7fe871bb9e88465f"
     },
     {
       "path": "hooks/lib/iq_client.js",
-      "bytes": 25845,
-      "sha256": "980a10d122831b4830a31d0db16b6ac8ff76025c06487fe6d4740c0f458d2e3a"
+      "bytes": 33466,
+      "sha256": "2ea18a34bd73106b490f3648ad7386d8287a47c52af1b030f1d915096d96624d"
     },
     {
       "path": "hooks/lib/limit_savings.js",
@@ -156,8 +186,8 @@
     },
     {
       "path": "hooks/lib/login_pane.js",
-      "bytes": 5358,
-      "sha256": "1f4436a6cd5976cde000bbc53cc9124561d2daab447151fb7259b52098194d9a"
+      "bytes": 5295,
+      "sha256": "89be0ed554a8a74009c62b26e341503c1f71afeb78289cb0d6735b8332ffbbbf"
     },
     {
       "path": "hooks/lib/logo.js",
@@ -166,8 +196,8 @@
     },
     {
       "path": "hooks/lib/measured_cost.js",
-      "bytes": 9902,
-      "sha256": "cf8ac0e793b6f04315060fe757748743fc6cd55e83dfc75884741fe69f9a26b1"
+      "bytes": 10136,
+      "sha256": "46397589102f664a4f931c690b8bbf4ae1cda1dca6edf50ec6bebf722304dda0"
     },
     {
       "path": "hooks/lib/meterview.js",
@@ -176,13 +206,18 @@
     },
     {
       "path": "hooks/lib/models.js",
-      "bytes": 10015,
-      "sha256": "7d6575cd0611a0e7a24d71878c132583275a7006ce830b12be4f11e8b1859ebd"
+      "bytes": 10377,
+      "sha256": "cc6a27ae530998286d8b23c3aeab443f65f4cb8eb33e16a1e6d78c01f26383ff"
+    },
+    {
+      "path": "hooks/lib/outcome_buffer.js",
+      "bytes": 8358,
+      "sha256": "c28c1deac9de063d4de9d7b81edf91e14ac3290d9d35025d0ec279cc05e1c283"
     },
     {
       "path": "hooks/lib/pins.js",
       "bytes": 426,
-      "sha256": "81f5362e5724c052ceb732ee7c84033ba9e7fa9fcd08ce6b136c952479ccee48"
+      "sha256": "99f8debbf8d2e2475ad9ab41a3b1fd171e5c6e820a27559b89597b8ffefc7997"
     },
     {
       "path": "hooks/lib/plan_type.js",
@@ -201,8 +236,8 @@
     },
     {
       "path": "hooks/lib/release_flags.js",
-      "bytes": 176,
-      "sha256": "61ad167a4042729b64464ab8a8972f9594f3373c38271e99db799cb7f506c1ac"
+      "bytes": 225,
+      "sha256": "27ebfef08bde48c6feb54979c1c62a9454a9425f816104fa3e8c7ec27d9bac3c"
     },
     {
       "path": "hooks/lib/route_transport.js",
@@ -211,8 +246,8 @@
     },
     {
       "path": "hooks/lib/router.js",
-      "bytes": 40112,
-      "sha256": "e9c361782c6e68351453ecce7cc32f7f360f0e147859c3e2c1a76a14366f0318"
+      "bytes": 41287,
+      "sha256": "627748a34c333de17430765e3ffd994a972cf8992d54b34e2cb4a5c2d4dbdfa5"
     },
     {
       "path": "hooks/lib/runtime_mode.js",
@@ -231,8 +266,8 @@
     },
     {
       "path": "hooks/lib/session_defaults.js",
-      "bytes": 1289,
-      "sha256": "f40ffda1f9a197883306935994c009f5349904b5cecb8103a193727c2c03f4af"
+      "bytes": 1407,
+      "sha256": "4cfa5ab387a3df11628433e495b40bd393adc9ae58a7d2066ab0c25f1bfd869b"
     },
     {
       "path": "hooks/lib/session_store.js",
@@ -241,18 +276,18 @@
     },
     {
       "path": "hooks/lib/settings_store.js",
-      "bytes": 30169,
-      "sha256": "ab752258b6e1699153b430d51ab31c0cf398705cc9769fb5b7f42f761fff40fc"
+      "bytes": 30772,
+      "sha256": "b5fff05c11d5936fb5478d3e08815f0d7a3432f56e97e14c935475111f3b23f5"
     },
     {
       "path": "hooks/lib/skin.js",
-      "bytes": 34855,
-      "sha256": "21b50687bdc84d7b0d04b14d8aabb040aacd05d03343d3d60cf909ad27baa39f"
+      "bytes": 35526,
+      "sha256": "a4c50fbdc5808f783fabdde5baa0f2e1254a8fd44e6cc38a46173c5d9bb40e6a"
     },
     {
       "path": "hooks/lib/state.js",
-      "bytes": 18251,
-      "sha256": "d376e121a816d4d457a94aa691a57e9ac6db63f093e8f062080d2ff8a909f880"
+      "bytes": 23103,
+      "sha256": "4e93b2098051940556322fef1edb924c2d16dbe780a370d39760b1de5d905212"
     },
     {
       "path": "hooks/lib/subagent_decisions.js",
@@ -266,13 +301,13 @@
     },
     {
       "path": "hooks/lib/task_state.js",
-      "bytes": 16692,
-      "sha256": "ec47ca344bbc444f52909e6e7c02616534fd8cba7b72effb4a46cee8b45011fa"
+      "bytes": 16973,
+      "sha256": "c6884f0fdd97e00af7c8a1a929c97e65357e84bbe2f6ed5da9d5196eb39e7a65"
     },
     {
       "path": "hooks/lib/tracker.js",
-      "bytes": 22145,
-      "sha256": "488190cc92cd99eafb4ab0b150bc251b067eef9e969d4497595a5c67f00c4ba8"
+      "bytes": 23318,
+      "sha256": "5877bf93eabd2cca2981a275c675ce8ea7d652ef34f5b52389fe263ecb398de0"
     },
     {
       "path": "hooks/lib/traffic.js",
@@ -296,18 +331,18 @@
     },
     {
       "path": "hooks/lib/usage_flags.js",
-      "bytes": 130,
-      "sha256": "804d6a1ba9debf1faddebb46dbbc947966024f58d55f822675ebff344aeb9bf6"
+      "bytes": 168,
+      "sha256": "90d10862cb458c75f40e386daac6e344716cce713b1ce4d6527c367540aea43c"
     },
     {
       "path": "hooks/lib/usage_report.js",
-      "bytes": 25942,
-      "sha256": "21a84e7fd707d6a4d223af3ec796646e660f22f8299a1f1ebf764458a42654f4"
+      "bytes": 15923,
+      "sha256": "798d2640fab8a903a59efa592f84d2c94ab362255079105d5b2068890ed4546e"
     },
     {
       "path": "hooks/lib/usage_session.js",
-      "bytes": 10935,
-      "sha256": "fc37dc337803d667667f4a2c94ba16f451322858ea40ab2be8c47a821fcd7b03"
+      "bytes": 11112,
+      "sha256": "6542e088619c0e0d20b73d1d66c8328a0528024755d363b687865c2dfa55218a"
     },
     {
       "path": "hooks/lib/util.js",
@@ -316,28 +351,28 @@
     },
     {
       "path": "hooks/lib/view_model.js",
-      "bytes": 14742,
-      "sha256": "209ce156d8588856ed7568350ff12473acc0554888efa907e9cc2c6d558057ad"
+      "bytes": 14821,
+      "sha256": "f74f63685a1d9be55ca6ac21ab0319d06a2bdfbe522c750b61812d0b1f945ba3"
     },
     {
       "path": "hooks/register.js",
-      "bytes": 121858,
-      "sha256": "9bf5116b0fadffc424aa66ee62bcdc4e5cfc2bff0386026f8c4223f59f61aef6"
+      "bytes": 139432,
+      "sha256": "e3997dd2031d7aef2f7860e9d459a7c026c2e16f8d2592c4381c13af4e39b415"
     },
     {
       "path": "hooks/route_handlers.js",
-      "bytes": 13092,
-      "sha256": "39d9ba49ebc1613663c17a91a584a6d577031a9eb4b95a65e16f07c53c061792"
+      "bytes": 14852,
+      "sha256": "2f9907abd9ab57cef63065c807bb93591369381ce2d282936477d85b29fbb619"
     },
     {
       "path": "hooks/thin_subagent_handlers.js",
-      "bytes": 24928,
-      "sha256": "59a30698cf9aac2428463c69ecb19db6121b278ec8d81e46b0ce2bdd756902b6"
+      "bytes": 24962,
+      "sha256": "970140e4ac31d73ca35ead91db621a7e54d92fbe133b3660df10f389d8dac71c"
     },
     {
       "path": "hooks/ui_handlers.js",
-      "bytes": 31722,
-      "sha256": "3023e3a288d4fa64332767cdc8ceef11656709b33ff060a78d3801ae1f8216e1"
+      "bytes": 31054,
+      "sha256": "b796f2aa5501c5b12884891e807cc2e913b99f401d8be732fc080ffcf4f2d82b"
     },
     {
       "path": "install.cmd",

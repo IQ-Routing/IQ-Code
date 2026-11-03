@@ -10,6 +10,7 @@ export function newSettingsClient({ now, later, fetch, onResult }) {
   let ended = false
   let timer = null
   function request(options) {
+    const tag = options && typeof options.tag === 'string' ? options.tag : null
     const time = now()
     if (ended || inFlight || !Number.isFinite(time) || lastAttempt !== null && time - lastAttempt < SETTINGS_INTERVAL_MS) return false
     const req = settingsRequest(options)
@@ -21,7 +22,7 @@ export function newSettingsClient({ now, later, fetch, onResult }) {
       if (finished || ended) return
       finished = true
       try { if (timer) timer.cancel() } catch (_) {}
-      try { onResult(value) } catch (_) {}
+      try { onResult(value, tag) } catch (_) {}
     }
     try { timer = later(SETTINGS_TIMEOUT_MS, () => finish(null)) }
     catch (_) { inFlight = false; finish(null); return false }
@@ -32,5 +33,6 @@ export function newSettingsClient({ now, later, fetch, onResult }) {
     ).finally(() => { inFlight = false })
     return true
   }
-  return { request, end() { ended = true; try { if (timer) timer.cancel() } catch (_) {} } }
+
+  return { request, reset() { lastAttempt = null }, end() { ended = true; try { if (timer) timer.cancel() } catch (_) {} } }
 }

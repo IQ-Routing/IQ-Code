@@ -1,3 +1,6 @@
+import { sessionMeter } from './lib/tracker.js'
+import { goalBudgetStatus } from './lib/goal.js'
+import { registerGoal, restoreGoal } from './goal_handlers.js'
 import { LIMIT_AWARE_ENABLED } from './lib/usage_flags.js'
 
 
@@ -60,6 +63,7 @@ let taskStartMissed = 0
 let budgetUnit = 'usd'
 let budgetExplicit = false
 let taskPct = { last: null, spent: 0 }
+let sessionPct = { last: null, spent: 0, usd: 0, lastUsd: null }
 let answerState = { state: 'unavailable', reasonCode: 'estimate_pending_first_call', pending: false }
 let helpersSeen = new Set()
 let aliasNoticeShown = false
@@ -84,17 +88,30 @@ function publishState(answer) {
   if (answer) answerState = answer
   const fc = F ? F.current() : null
   const ledgerUsd = t.measured?.paid_usd ?? null
-  const spent = ledgerUsd === null ? null : Math.max(0, ledgerUsd - taskStartUsd)
-  const spentFloor = limit !== null && budgetUnit === 'usd' && missed(t) > taskStartMissed
+  const goal = sessionMeter({ session: {} }, t, Math.max(C.getM().nowMs || 0, Date.now())).session.goal_outlook
+  const spent = ledgerUsd === null ? null : goal ? ledgerUsd : Math.max(0, ledgerUsd - taskStartUsd)
+  const resumedFloor = t.resumed && !t.boot
+  const spentFloor = limit !== null && budgetUnit === 'usd' && (resumedFloor || missed(t) > (goal ? 0 : taskStartMissed))
   const window = C.getM().usage?.rateLimits?.find((w) => w.kind === 'five_hour' && typeof w.percentUsed === 'number' && Number.isFinite(w.percentUsed))
   if (window && limit !== null && budgetUnit === 'plan_pct') {
     if (taskPct.last !== null) taskPct.spent += Math.max(0, window.percentUsed - taskPct.last)
     taskPct.last = window.percentUsed
   }
+  if (window && ledgerUsd !== null) {
+    if (sessionPct.last !== null && window.percentUsed >= sessionPct.last) {
+      sessionPct.spent += window.percentUsed - sessionPct.last
+      sessionPct.usd += Math.max(0, ledgerUsd - sessionPct.lastUsd)
+    }
+    sessionPct.last = window.percentUsed
+    sessionPct.lastUsd = ledgerUsd
+  }
+  const spanPct = goal ? sessionPct : taskPct
   const budgetSpent = budgetUnit === 'plan_pct' ? taskPct.spent : spent
 
-  const status = limit === null ? 'none' : budgetSpent === null ? 'unavailable' : budgetSpent >= limit ? 'over' : budgetSpent >= 0.8 * limit ? 'at_risk' : 'ok'
-  State.update(sid, { forecast: { source: 'server', state: answerState.state, reasonCode: answerState.reasonCode, pending: answerState.pending, text: FORECAST_TEXT[answerState.state] || null, totalQ50Usd: fc ? fc.total_q50_usd : null, remainingQ50Usd: fc ? fc.remaining_q50_usd : null }, budget: { unit: limit === null ? null : budgetUnit, limit, spentUsd: limit === null ? ledgerUsd : spent, spentFloor, spentPct: budgetUnit === 'plan_pct' && taskPct.last !== null ? taskPct.spent : null, forecast: null, status, suggestion: null }, advisor: { reserveUsd: null }, context: { compactSuggest: null } })
+  const ratio = sessionPct.spent >= 1 && sessionPct.usd >= 0.05 ? sessionPct.spent / sessionPct.usd : null
+  const goalTotal = goal?.state === 'available' ? budgetUnit === 'usd' ? goal.totalUsd : ratio === null ? null : spanPct.spent + Math.max(0, goal.totalUsd - ledgerUsd) * ratio : null
+  const status = resumedFloor && limit !== null ? 'unavailable' : goal && limit !== null ? goalBudgetStatus(budgetUnit === 'usd' ? spent : spanPct.spent, goalTotal, limit) : limit === null ? 'none' : budgetSpent === null ? 'unavailable' : budgetSpent >= limit ? 'over' : budgetSpent >= 0.8 * limit ? 'at_risk' : 'ok'
+  State.update(sid, { forecast: { source: 'server', state: answerState.state, reasonCode: answerState.reasonCode, pending: answerState.pending, text: FORECAST_TEXT[answerState.state] || null, totalQ50Usd: fc ? fc.total_q50_usd : null, remainingQ50Usd: fc ? fc.remaining_q50_usd : null }, budget: { unit: limit === null ? null : budgetUnit, limit, spentUsd: limit === null ? ledgerUsd : spent, spentFloor, spentPct: budgetUnit === 'plan_pct' && spanPct.last !== null ? spanPct.spent : null, forecast: null, status, suggestion: null }, advisor: { reserveUsd: null }, context: { compactSuggest: null } })
 }
 function publish($, answer) {
   publishState(answer)
@@ -118,6 +135,7 @@ function reset($, sessionStart = false) {
   budgetUnit = 'usd'
   budgetExplicit = false
   taskPct = { last: null, spent: 0 }
+  sessionPct = { last: null, spent: 0, usd: 0, lastUsd: null }
   taskStartUsd = 0
   taskStartMissed = 0
   aliasNoticeShown = false
@@ -205,6 +223,10 @@ function schedule($) {
 }
 export function registerRoute(on, ctx) {
   C = ctx
+  registerGoal(on, ctx, () => {
+    if (enabled()) publishState()
+    else ctx.goalChanged?.()
+  })
   registerThinSubagents(on, ctx, enabled)
   on('session.start', { isInteractive: [true, false] }, async ($, e, next) => {
     const out = await next(e)
@@ -215,9 +237,9 @@ export function registerRoute(on, ctx) {
     return out
   })
   on('prompt.submit', { text: /[\s\S]*/ }, async ($, e, next) => {
-    if (!enabled()) return next(e)
     const out = await next(e)
-    if (!(out && out.drop)) { applyTaskDefaults($); schedule($) }
+    await restoreGoal({ exists: (path) => $.fs.exists(path), read: (path) => $.fs.read(path) })
+    if (enabled() && !(out && out.drop)) { applyTaskDefaults($); schedule($) }
     return out
   })
   on('turn.step', { model: /./ }, async function* ($, e, next) {
@@ -238,6 +260,11 @@ export function registerRoute(on, ctx) {
       if (out && out.agentId) noteHelper(out.agentId)
       publish($)
     }
+    return out
+  })
+  on('turn.complete', { turnId: /./ }, async ($, e, next) => {
+    const out = await next(e)
+    if (enabled() && !ended) publish($)
     return out
   })
   on('session.compact', { trigger: ['manual', 'auto', 'plugin'] }, async ($, e, next) => {
@@ -261,7 +288,8 @@ export function registerRoute(on, ctx) {
     }
     else if (parts[0] !== '' && parts[0] !== 'status') return { text: 'iq-budget: use <amount> [usd|%], off or status.' }
     publish($)
-    if (limit !== null && budgetUnit === 'plan_pct') return { text: taskPct.last === null ? 'iq-budget: waiting for the five-hour plan reading.' : 'iq-budget: ' + taskPct.spent.toFixed(1) + '% of ' + limit + '% used.' }
-    return { text: limit === null ? 'iq-budget: no task budget is set.' : 'iq-budget: $' + (t.measured?.paid_usd == null ? 'n/a' : Math.max(0, t.measured.paid_usd - taskStartUsd).toFixed(2)) + (missed(t) > taskStartMissed ? '+' : '') + ' of $' + limit.toFixed(2) + ' used (API-equivalent).' }
+    if (limit !== null && budgetUnit === 'plan_pct') return { text: (t.goal ? sessionPct : taskPct).last === null ? 'iq-budget: waiting for the five-hour plan reading.' : 'iq-budget: ' + (t.goal ? sessionPct : taskPct).spent.toFixed(1) + '% of ' + limit + '% used.' }
+    const budget = State.getView(sid).budget
+    return { text: limit === null ? 'iq-budget: no task budget is set.' : 'iq-budget: $' + (budget.spentUsd == null ? 'n/a' : budget.spentUsd.toFixed(2)) + (budget.spentFloor ? '+' : '') + ' of $' + limit.toFixed(2) + ' used (API-equivalent).' + (budget.status === 'unavailable' ? ' Estimate unavailable.' : '') }
   })
 }

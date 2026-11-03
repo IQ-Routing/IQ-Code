@@ -28,6 +28,9 @@
 import { NAME, VERSION, CARD_FILE, PIN_CARD, DATA_DIR, MAX_ERRORS, ERROR_LOG_CAP, LOG_PART_CAP, LOG_MAX_PARTS } from './lib/pins.js'
 import * as State from './lib/state.js'
 import { SAVINGS_MODES_ENABLED, USAGE_REPORTS_ENABLED, LIMIT_AWARE_ENABLED } from './lib/usage_flags.js'
+import * as UsageFlags from './lib/usage_flags.js'
+import { newOutcomeBuffer, billingOf } from './lib/outcome_buffer.js'
+import { NOTICE_AT_PROMPT, SHARING_REFUSED_TEXT, noticesFor, parseSeen, seenText, unseen, markSeen } from './lib/data_notices.js'
 import { newUsageReportClient } from './lib/usage_report.js'
 import { newUsageSession } from './lib/usage_session.js'
 import { newLimitState, readLimitAuth } from './lib/limit_state.js'
@@ -50,7 +53,7 @@ import {
   isHumanKind,
   sessionMeter,
 } from './lib/tracker.js'
-import { measuredSpendLine, estimatedSavingsText, SAVINGS_NOTE, NOTICE, noUsageLine } from './lib/format.js'
+import { sessionDisplayLines, measuredSpendLine, estimatedSavingsText, SAVINGS_NOTE, NOTICE, noUsageLine } from './lib/format.js'
 import { bytesFromBase64, sha256Hex, utf8, dayOf, isoOf, tailLines, mergeRows } from './lib/util.js'
 import { meterView, noteSeries } from './lib/meterview.js'
 import * as TaskState from './lib/task_state.js'
@@ -58,14 +61,18 @@ import { writeSessionStore } from './lib/session_store.js'
 import { classify } from './lib/consequence.js'
 import { trivialTurn } from './lib/trivial_turn.js'
 import { measureCall, rebuildDebit } from './lib/measured_cost.js'
+import { newAgentRunsClient } from './lib/agent_runs.js'
+import { restoreAgentRun, saveAgentRun } from './lib/agent_run_store.js'
+import { newCostAsk } from './lib/cost_ask.js'
 import { readTranscriptUsage } from './lib/transcript_usage.js'
 import { routeFetch } from './lib/route_transport.js'
 import { applyDataFeaturesPreference } from './lib/iq_client.js'
+import * as Wire from './lib/iq_client.js'
 import { registerUi, uiReset, uiTurnDone, uiEnd } from './ui_handlers.js'
 import { buildRouteBody, estimateRequest, consumeRouteReset, usageRequest, parseRoutingPlan, isFreePlan, routingUsage, classifyResponse, safeErr, deadlineFrom, BACKOFF_MS, destinationFrom, effortSettings, userOrigin, displayText } from './lib/iq_client.js'
 import { readKey, validKey, trafficOff, readUsageReporting, readDeviceSettings, homeFrom, pathIn, credentialAccess, LOGGED_OUT_KEY, trustedSettingsHome, processTrusted, writeTrustedSettings, persistPlanRestriction, HELPER_PROCESS_ENV } from './lib/traffic.js'
 import { readAuthStatus } from './lib/auth_process.js'
-import { BROWSER_LOGIN_ENABLED, KEEP_ROUTING_ON_ENABLED, TASK_FACTS_ENABLED } from './lib/release_flags.js'
+import { BROWSER_LOGIN_ENABLED, KEEP_ROUTING_ON_ENABLED, TASK_FACTS_ENABLED, AGENT_RUNS_COST_ASK_ENABLED } from './lib/release_flags.js'
 import { registerAuth, authReset, authEnd, authOff, authCancel } from './auth_handlers.js'
 import { guessEffort, sameModel, sameChoice, canonicalModel, effortFacts, explicitModel, applicableChoice, applyChoice, effortLabel, EFFORTS, validateAnswer } from './lib/models.js'
 import {
@@ -132,6 +139,7 @@ import { newSettingsClient } from './lib/session_defaults.js'
 import { newFastMode, observeFastMode, resolveFastSettings, FAST_NOTE } from './lib/fast_mode.js'
 
 const PANE = 'iq'
+const OUTCOME_FLUSH_MS = 600
 
 async function userHome($) {
   return homeFrom(await safe($.env.get('USERPROFILE')), await safe($.env.get('HOME')))
@@ -225,6 +233,8 @@ function newRuntime() {
     carryEffort: null,
     requestEpoch: 0,
     planProbe: null,
+    outcomes: null,
+    noticeSeen: null,
     typedPrompts: [],
     taskWork: null, taskEdits: new Set(), task: null, taskEpoch: 0, taskUndos: 0, loadedSid: null, seedJob: null, resumeFacts: null, permissionMode: null,
     taskTurns: new Map(), bound: null, restoredProvenance: null, prompts: 0, downgradeAt: null, lighterPick: null,
@@ -246,6 +256,16 @@ function newRuntime() {
 let pluginKey = () => undefined
 let SD = null
 
+
+
+function rtNoteKey(fingerprint) {
+  try {
+    const tag = typeof State.keyTagOf === 'function' ? State.keyTagOf(fingerprint) : null
+    if (typeof State.setKeyTag === 'function') State.setKeyTag(tag)
+    return tag
+  } catch (_) { return null }
+}
+
 function startSessionDefaults($) {
   if (SD) SD.client.end()
   State.startSettingsSession()
@@ -255,7 +275,7 @@ function startSessionDefaults($) {
       if (SD !== record || M.sessionId !== record.sid || await trafficOff(iqAccess($)) || SD !== record || M.sessionId !== record.sid) return null
       return $.http.fetch(url, init)
     },
-    onResult: (value) => { if (SD === record && M.sessionId === record.sid) State.stageDashboardDefaults(value) },
+    onResult: (value, tag) => { if (SD === record && M.sessionId === record.sid) State.stageDashboardDefaults(value, tag) },
   })
   SD = record
   scheduleSessionDefaults($)
@@ -269,8 +289,11 @@ function scheduleSessionDefaults($) {
       if (SD !== record || record.sid !== M.sessionId || await trafficOff(iqAccess($))) return
       const key = await readKey(iqAccess($))
       if (!key) return
+      const tag = rtNoteKey(await fingerprintKey(key))
       const destination = destinationFrom(await safe($.settings.read({ source: 'user' })))
-      if (SD === record && record.sid === M.sessionId) record.client.request({ ...destination, key })
+
+      if (SD === record && record.sid === M.sessionId && record.tag !== tag) { record.tag = tag; record.client.reset() }
+      if (SD === record && record.sid === M.sessionId) record.client.request({ ...destination, key, tag })
     })().catch(() => {})
   })
 }
@@ -384,12 +407,15 @@ function usageEntitlement(key, paid) {
 
 async function usageEligibility($) {
   usageSession.expire(Math.max(M.nowMs, Date.now()))
-  const key = USAGE_REPORTS_ENABLED ? await readKey(iqAccess($)) : null
-  const killed = USAGE_REPORTS_ENABLED ? await trafficOff(iqAccess($)) : true
-  const { base, dev } = USAGE_REPORTS_ENABLED ? destinationFrom(await safe($.settings.read({ source: 'user' }))) : { base: null, dev: false }
-  return { eligible: USAGE_REPORTS_ENABLED && RM.ready && R.armed && !killed && !R.killed && !R.errorsOff && !R.stopped && !R.pause &&
+
+
+  if (!USAGE_REPORTS_ENABLED || typeof State.dailyTotalsAllowed !== 'function' || !State.dailyTotalsAllowed()) return { eligible: false }
+  const key = await readKey(iqAccess($))
+  const killed = await trafficOff(iqAccess($))
+  const { base, dev } = destinationFrom(await safe($.settings.read({ source: 'user' })))
+  return { eligible: RM.ready && !killed && !R.killed && !(R.pause && R.pause.kind === 'auth') &&
     !usageNoUsagePause && !noUsage(Math.max(M.nowMs, Date.now())) && State.getSetting('authBlocked') !== true && State.getSetting('usageReporting') === 'on' &&
-    !!usageIdentity && usageIdentity.paid && usageIdentity.key === key && typeof key === 'string' && !!key && !!base,
+    typeof key === 'string' && !!key && !!base,
     key, base, dev, context: typeof key === 'string' ? key + '|' + (RM.cwd || '') : '' }
 }
 
@@ -429,6 +455,8 @@ async function usageStep($, e, result, begun, pricing) {
   const session = usageSession
   const gate = USAGE_REPORTS_ENABLED ? await usageEligibility($) : { eligible: false }
   if (session !== usageSession) return
+
+  if (gate.eligible && typeof rtNoticeProactive === 'function') await rtNoticeProactive($)
   const facts = currentLimits(at)
   const completionMode = facts?.billing_mode
   const billingMode = begun.billingMode === 'subscription' && completionMode === 'extra_usage' ? 'extra_usage' : begun.billingMode ?? turnBillingMode(facts, model)
@@ -447,6 +475,7 @@ export function register(on, options = {}) {
   let lastReporting = State.getSetting('usageReporting')
   let lastAuthBlocked = State.getSetting('authBlocked')
   State.subscribe(() => {
+    if (!AGENT_RUNS_COST_ASK_ENABLED || State.getSetting('agentRunsForecast') !== true || State.getSetting('usageReporting') !== 'on') T.costAsk?.close()
     const plan = State.getSetting('planType')
     const reporting = State.getSetting('usageReporting')
     const authBlocked = State.getSetting('authBlocked')
@@ -527,6 +556,7 @@ export function register(on, options = {}) {
 
 
   on('prompt.submit', async ($, e, next) => {
+    if (isHumanKind(e.origin?.kind)) T.costAsk?.humanPrompt()
     await safe(ensureInteractive($))
     if (LIMIT_AWARE_ENABLED) await safe(refreshLimits($))
     let sub = null
@@ -621,6 +651,10 @@ export function register(on, options = {}) {
 
 
   on('turn.step', async function* ($, e, next) {
+
+    await T.costAsk?.waitAt((ms, fn) => $.clock.after(ms, fn))
+    const earlyDenial = T.costAsk?.stepDenial(e.agentId, false)
+    if (earlyDenial) return { deny: earlyDenial }
     const router = R, runtime = RM
     const book = { tracker: T, meter: { ...M }, router, runtime, helpers: usageHelpers }
     let begun = { e2: e, startMs: null, rec: null, namedOriginal: { model: e.model, effort: e.effort } }
@@ -646,6 +680,8 @@ export function register(on, options = {}) {
       if (key !== null) noteStepStart(begun.e2, key, book.meter.nowMs, book)
     }
 
+    await book.tracker.costAsk?.waitAt((ms, fn) => $.clock.after(ms, fn))
+
     if (begun.e2 !== e) {
       const nowMs = key !== null ? book.meter.nowMs : runtime.nowMs
       const sameSession = R === router && RM === runtime
@@ -660,6 +696,9 @@ export function register(on, options = {}) {
         if (key !== null) noteStepStart(e, key, nowMs, book)
       }
     }
+    const denial = book.tracker.costAsk?.stepDenial(e.agentId)
+    if (denial) return { deny: denial }
+    if (book.tracker.costAsk?.toolDenial()) begun.e2 = { ...begun.e2, tools: [] }
     if (begun.rec && R === router && RM === runtime) begun.rec.sentSteps = (begun.rec.sentSteps || 0) + 1
     let result
     if (begun.e2 === e) {
@@ -685,6 +724,9 @@ export function register(on, options = {}) {
         if (begun.rec !== null) settleRefused(router, begun.rec)
         begun = { e2: e, startMs: begun.startMs, rec: begun.rec, namedOriginal: { model: e.model, effort: e.effort } }
         if (begun.rec && R === router && RM === runtime) begun.rec.sentSteps = (begun.rec.sentSteps || 0) + 1
+        await book.tracker.costAsk?.waitAt((ms, fn) => $.clock.after(ms, fn))
+        const retryDenial = book.tracker.costAsk?.stepDenial(e.agentId)
+        if (retryDenial) return { deny: retryDenial }
         result = yield* next(e)
       } finally {
         if (!finished && stream !== null) {
@@ -699,6 +741,7 @@ export function register(on, options = {}) {
     if (key !== null && !book.meter.quiet) {
       try {
         await stepEnd($, begun.e2, key, result, begun, book)
+        if (book.tracker.agentRun && !e.agentId && book.tracker === T && book.meter.sessionId === M.sessionId) agentRunsStop($, true)
       } catch (err) {
         countError($, 'turn.step', err)
       }
@@ -720,6 +763,12 @@ export function register(on, options = {}) {
     }
     await flushErrors($)
     return result
+  })
+
+  on('tool.call', async ($, e, next) => {
+    const denial = T.costAsk?.toolDenial()
+    if (denial) return { deny: denial }
+    return next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
@@ -757,6 +806,7 @@ export function register(on, options = {}) {
   on('classic.Stop', async ($, e, next) => {
     const result = await next(e)
     await syncCostTranscript($, e.transcript_path || M.costTranscriptPath)
+    try { agentRunsStop($) } catch (_) {}
     return result
   })
   on('classic.SubagentStop', async ($, e, next) => {
@@ -829,12 +879,17 @@ export function register(on, options = {}) {
 
 
   on('session.end', async ($, e, next) => {
+    T.costAsk?.close()
     const routingWasOn = R.armed
     sessionGeneration += 1
     authEnd()
 
     R.armed = false
     RM.requestEpoch += 1
+
+
+    let outcomeFlush = null
+    try { if (typeof rtOutcomeFlushStart === 'function') outcomeFlush = rtOutcomeFlushStart($, e) } catch (_) {}
     if (SD) SD.client.end()
     SD = null
     if (LIMIT_AWARE_ENABLED && e.reason === 'logout') { limitObservationVersion += 1; limitState.logout(); limitAuthKind = null; saveLimits(await $.clock.now()); usageSession.invalidateReporting() }
@@ -855,6 +910,7 @@ export function register(on, options = {}) {
     }
     uiEnd()
     await flushErrors($)
+    if (outcomeFlush) { try { await outcomeFlush } catch (_) {} }
     return next(e)
   })
 
@@ -964,7 +1020,7 @@ export function register(on, options = {}) {
     ready: () => M.ready && !M.quiet,
     interactive: () => M.interactive,
     markInteractive: () => (M.interactive = true),
-    meter: (isWorking) => sessionMeter(currentMeterView(isWorking), T),
+    meter: (isWorking) => measuredMeter(isWorking),
     routing: () => currentRouting(),
     bandRouting: () => bandRouting(),
     router: () => R,
@@ -984,10 +1040,94 @@ export function register(on, options = {}) {
 
 }
 
+function measuredMeter(isWorking) {
+  const meter = sessionMeter(currentMeterView(isWorking), T)
+  if (State.getSetting('agentRunsForecast') === true && T.agentRun) meter.session.remaining_likely_usd = T.agentRun.remainingLikelyUsd
+  return meter
+}
+
+function agentRunsStop($, step = false) {
+  if (State.getSetting('agentRunsForecast') !== true || State.getSetting('usageReporting') !== 'on') {
+    if (typeof T !== 'undefined') T.costAsk?.close()
+    return
+  }
+  if (!AGENT_RUNS_COST_ASK_ENABLED) T.costAsk?.close()
+  if (!M.ready || !M.sessionId) return
+  if (step && !AGENT_RUNS_COST_ASK_ENABLED) return
+  const tracker = T, meter = M
+  if (!tracker.measured) return
+  tracker.agentRun ||= TaskState.newAgentRunState()
+  const state = tracker.agentRun
+  if (state.disabled) return
+  const live = () => tracker === T && meter === M && State.getSetting('agentRunsForecast') === true && State.getSetting('usageReporting') === 'on' && !sessionOff
+  if (AGENT_RUNS_COST_ASK_ENABLED && (!tracker.costAsk || tracker.costAsk.closed())) {
+    tracker.agentRunsClient = null
+    tracker.costAsk = newCostAsk({
+    enabled: () => live() && AGENT_RUNS_COST_ASK_ENABLED,
+    interactive: () => meter.interactive === true,
+    ask: (question, options) => $.ui.ask(question, options),
+    status: text => $.ui.status(text),
+    toast: text => $.ui.toast(text),
+    later: (ms, fn) => $.clock.after(ms, fn),
+    answer: async (id, code) => {
+      if (!live() || await trafficOff(iqAccess($))) return
+      const key = await readKey(iqAccess($))
+      if (!key || !live()) return
+      const destination = destinationFrom(await safe($.settings.read({ source: 'user' })))
+      return tracker.agentRunsClient.answer(id, code, { key, ...destination })
+    },
+    })
+    if (state.runId && !state.resumeNeeded) tracker.costAsk.start(state.limits)
+  }
+  if (step && !tracker.costAsk?.shouldReport(tracker.measured.paid_usd)) return
+  const chars = tracker.cur?.pend?.chars || 0
+  const ask = { prompt_chars: chars, prompt_tokens_est: Math.ceil(chars / 4),
+    context_tokens_est: M.usage?.contextTokens, effort: M.sent?.effort }
+  tracker.agentRunsClient ||= newAgentRunsClient({ state, allowed: live,
+    costAsk: tracker.costAsk,
+    persist: value => saveAgentRun(iqAccess($), meter.home, meter.sessionId, value),
+    later: (ms, fn) => $.clock.after(ms, fn),
+    fetch: async (url, init) => {
+      if (!live() || await trafficOff(iqAccess($)) || !live()) return { skipped: true }
+      return $.http.fetch(url, init)
+    },
+    onChange: () => { if (live()) $.ui.invalidate('ui.render') },
+  })
+  void (async () => {
+    if (!live() || await trafficOff(iqAccess($))) return
+    const key = await readKey(iqAccess($))
+    if (!key || !live()) return
+    const destination = destinationFrom(await safe($.settings.read({ source: 'user' })))
+    state.loading ||= restoreAgentRun(state, iqAccess($), meter.home, meter.sessionId, !!tracker.boot)
+    await state.loading
+    if (!live()) return
+    if (live()) {
+      const current = tracker.measured
+      const calls = []
+      for (const call of getCostCalls(tracker)) {
+        const rows = call.measured?.reportedCalls || (call.measured ? [call.measured] : [])
+        for (let i = 0; i < rows.length; i++) {
+          const ref = await sha256Hex(new TextEncoder().encode(JSON.stringify([meter.bootAsOf || meter.startedMs || null, call.source, call.key, i])))
+          calls.push({ ...rows[i], usage_ref: ref })
+        }
+      }
+      const total = (state.localBase || 0) + current.paid_usd
+      if (!live() || !state.runId && !calls.length && !(total > 0)) return
+      await tracker.agentRunsClient.stop({ enabled: true, calls, total, ask, key, ...destination,
+        onQueued: () => {
+          state.observed = { paid_usd: current.paid_usd, calls: current.calls, usage: { ...current.usage } }
+          tracker.costAsk?.reported(current.paid_usd)
+        },
+      })
+    }
+  })().catch(() => {})
+}
+
 
 
 
 async function startMeter($, e) {
+  if (typeof T !== 'undefined') T.costAsk?.close()
   M = newMeter()
   T = newTracker()
   M.costTranscriptPath = typeof e?.transcript_path === 'string' ? e.transcript_path : typeof e?.transcriptPath === 'string' ? e.transcriptPath : null
@@ -1007,6 +1147,7 @@ async function startMeter($, e) {
 
   State.loadSettings(null)
   State.loadSettings(await readDeviceSettings(iqAccess($)))
+  try { rtNoteKey(await fingerprintKey(await readKey(iqAccess($)))) } catch (_) { /* the stored policy then reads as unknown */ }
   let problem = null
   try {
     problem = await loadData($)
@@ -1027,6 +1168,7 @@ async function startMeter($, e) {
   const held = await safe($.session.turns())
   if (typeof held === 'number' && held > 0) T.resumed = true
   await maybeBootstrap($, false)
+  if (State.getSetting('agentRunsForecast') === true) agentRunsStop($)
 }
 
 
@@ -1089,6 +1231,7 @@ async function maybeBootstrap($, force) { const turns = await safe($.session.tur
 async function onSubmit($, e) {
   const kind = e.origin && e.origin.kind
   if (!isHumanKind(kind)) return null
+  if (State.getSetting('agentRunsForecast') === true) T.agentRun ||= TaskState.newAgentRunState(T.measured)
   const got = await Promise.all([safe($.clock.now()), safe($.session.id())])
   const nowMs = typeof got[0] === 'number' ? got[0] : M.nowMs
   M.nowMs = nowMs
@@ -1163,6 +1306,7 @@ function noteNewSession() {
 }
 
 function resetForNewSession(sid) {
+  T.costAsk?.close()
   T = newTracker()
   M.sessionId = sid
   M.bootAsOf = M.nowMs
@@ -1232,7 +1376,8 @@ async function stepEnd($, e, key, result, begun = {}, book = { tracker: T, meter
   const measured = u ? measureCall(meter.pricer, { ...measureOptions, usage: u }) : null
   begun.measured = measured
   onStepEnd(tracker, { key, agentId: e.agentId, rec: begun.rec, usage: u, measureOptions, model, effort: e.effort, hasUsage: price !== null, price, measured, mainCtx, nowMs, modelClass: modelClass(model), effortClass: effortClass(e.effort),
-    usageComplete: !!u && ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'].every((k) => Number.isSafeInteger(u[k]) && u[k] >= 0) })
+    usageComplete: !!u && ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'].every((k) => Number.isSafeInteger(u[k]) && u[k] >= 0),
+    ...(typeof rtOutcomeStamp === 'function' ? rtOutcomeStamp(router, meter, begun) : {}) })
   if (tracker.cur && tracker.cur.human) noteSeries(meter.series, tracker.cur.idx, tracker.cur.usd)
   $.ui.invalidate('ui.render')
 }
@@ -1930,7 +2075,32 @@ async function rtAutoArm($) {
   if (!sameSession() || settings === null) return false
   State.refreshRoutingConsent(settings)
   if (!current()) return false
-  return rtArm(armAccess($), current)
+  const armed = await rtArm(armAccess($), current)
+
+
+
+  if (armed && !R.plan && !(LIMIT_AWARE_ENABLED && noUsage(Math.max(M.nowMs, RM.nowMs)))) {
+    const epoch = RM.requestEpoch
+    const live = () => sameSession() && R.armed && RM.requestEpoch === epoch
+    if (!runtime.planProbe || runtime.planProbe.epoch !== epoch) {
+      const probe = { epoch, job: null }
+      probe.job = (async () => {
+        try {
+          const answer = await rtPlanCheck($, live)
+          if (!answer || !live()) return answer
+          R.plan = answer.plan
+          noteRoutingUsage(R, answer.usage, await $.clock.now())
+          if (isFreePlan(R.plan)) {
+            await persistPlanRestriction('plan_required', iqAccess($), State)
+            if (live()) { R.pause = { kind: 'plan' }; R.pauseNoted = false; $.ui.invalidate('ui.render') }
+          }
+          return answer
+        } catch (_) { return null } finally { if (runtime.planProbe === probe) runtime.planProbe = null }
+      })()
+      runtime.planProbe = probe
+    }
+  }
+  return armed
 }
 
 
@@ -2150,6 +2320,8 @@ async function rtSubmit($, e) {
     } else limitState.notice(nowMs)
   }
   if (plan.action === 'skip') return null
+
+  if (plan.action === 'call' && typeof rtNoticeProactive === 'function') await rtNoticeProactive($)
   R.seq += 1
   R.deadlineMs = State.routeDeadline(M.sessionId, await safe($.env.get('IQ_ROUTER_DEADLINE_MS')), nowMs)
   const sessionModel = R.named ? null : await safe($.session.model())
@@ -2180,6 +2352,7 @@ async function rtSubmit($, e) {
     return sub
   }
   rec.keyFingerprint = await fingerprintKey(key)
+  try { rtNoteKey(rec.keyFingerprint) } catch (_) { /* noting the key never stops a route */ }
 
   rec.result = null
   let finish
@@ -2263,6 +2436,13 @@ async function rtEstimateJob($, rec, text, key, rows, runtime, requestEpoch) {
   try {
     if (!R.armed || await trafficOff(iqAccess($)) || RM !== runtime || RM.requestEpoch !== requestEpoch) return { kind: 'error', code: 'traffic_disabled', latencyMs: 0, doneMs: RM.nowMs }
     try { if (runtime.seedJob) await rtRace($, runtime.seedJob, Math.min(300, Math.max(0, rec.deadlineMs - await $.clock.now()))) } catch (_) {}
+
+
+    if (runtime.planProbe) {
+      try { await rtRace($, runtime.planProbe.job, Math.max(0, rec.deadlineMs - await $.clock.now())) } catch (_) {}
+      if (!R.armed || RM !== runtime || RM.requestEpoch !== requestEpoch) return { kind: 'error', code: 'traffic_disabled', latencyMs: 0, doneMs: RM.nowMs }
+    }
+    if (R.pause && R.pause.kind === 'plan' && R.pause.posted !== true) return { kind: 'plan_required', code: 'plan_required', local: true, latencyMs: 0, doneMs: await $.clock.now() }
     const named = await rtNamedHint($, text)
     if (rec.explicitEffort != null) { named.effort = rec.explicitEffort; named.effortExplicit = true }
     rec.effortHint = named
@@ -2284,6 +2464,9 @@ async function rtEstimateJob($, rec, text, key, rows, runtime, requestEpoch) {
     R.ttlKnown = ttlIsKnown(RM.ttl, observed && observed.rateLimits)
     if (LIMIT_AWARE_ENABLED && ['api', 'extra_usage', 'cloud_credits'].includes(turnBillingMode(limits, named.model))) { R.ttlMs = 300000; R.ttlKnown = true }
     if (R.observedCacheTtlMs !== null) { R.ttlMs = R.observedCacheTtlMs; R.ttlKnown = true }
+
+    let outcome = null
+    if (typeof rtOutcomeFacts === 'function') { try { outcome = rtOutcomeFacts(runtime, rec, now) } catch (_) {} }
     const built = buildRouteBody(Array.isArray(rows) ? rows : [], text, [key], {
       chosen: { model: named.model, effort: named.effort ?? null },
       last_served: R.last ? { model: R.last.model, effort: R.last.effort } : null,
@@ -2291,8 +2474,10 @@ async function rtEstimateJob($, rec, text, key, rows, runtime, requestEpoch) {
       context_tokens: context, cached_prefix_tokens: contextFacts.cached_prefix_tokens,
       cache_ttl_seconds: routeCacheTtlSeconds(R.cacheRestart ? null : R.last, R), turn_kind: 'main',
       ...(LIMIT_AWARE_ENABLED ? { limits, allow_fable: limits.allow_fable } : {}),
+      ...(outcome ? outcome.facts : {}),
     })
     rec.sent = built.sent
+    if (outcome && typeof rtOutcomeBuilt === 'function') rtOutcomeBuilt(runtime, outcome, built.body)
     const { base, dev } = destinationFrom(await safe($.settings.read({ source: 'user' })))
     if (base === null) return { kind: 'error', code: 'bad_base', latencyMs: 0, doneMs: RM.nowMs }
     if (LIMIT_AWARE_ENABLED) {
@@ -2324,12 +2509,25 @@ async function rtEstimateJob($, rec, text, key, rows, runtime, requestEpoch) {
     const transport = await rtFetch($, req, rec.deadlineMs, runtime, requestEpoch)
     rec.latencyMs = transport?.latencyMs ?? Math.max(0, (await $.clock.now()) - t0)
     if (transport?.error) throw transport.error
-    const res = transport?.response ?? null
+    let res = transport?.response ?? null
     if (RM !== runtime || RM.requestEpoch !== requestEpoch) return { kind: 'error', code: 'traffic_disabled', latencyMs: 0, doneMs: runtime.nowMs }
     if (LIMIT_AWARE_ENABLED && noUsage(await $.clock.now())) return { kind: 'local_no_usage', doneMs: RM.nowMs, latencyMs: 0 }
     if (res === null) return { kind: 'timeout', code: 'timeout', latencyMs: Math.max(0, (await $.clock.now()) - t0), doneMs: await $.clock.now() }
-    const t1 = await $.clock.now()
-    const c = classifyResponse(res)
+    let t1 = await $.clock.now()
+    let c = classifyResponse(res)
+
+
+    if (c.kind === 'contract_unsupported' && typeof Wire === 'object' && Wire !== null && typeof Wire.downgradeRouteRequest === 'function' && Wire.downgradeRouteRequest(req)) {
+      if (runtime.outcomes) runtime.outcomes.setV2Only()
+      const again = await rtFetch($, req, rec.deadlineMs, runtime, requestEpoch)
+      if (again?.error) throw again.error
+      res = again?.response ?? null
+      if (RM !== runtime || RM.requestEpoch !== requestEpoch) return { kind: 'error', code: 'traffic_disabled', latencyMs: 0, doneMs: runtime.nowMs }
+      if (res === null) return { kind: 'timeout', code: 'timeout', latencyMs: Math.max(0, (await $.clock.now()) - t0), doneMs: await $.clock.now() }
+      t1 = await $.clock.now()
+      c = classifyResponse(res)
+    }
+    if (typeof rtOutcomeAfter === 'function') { try { rtOutcomeAfter(runtime, rec, req, res, c, outcome) } catch (_) {} }
     if (LIMIT_AWARE_ENABLED && c.kind === 'no_usage') noteNoUsage(t1)
     noteRoutingUsage(R, c.usage, t1)
     if ((SAVINGS_MODES_ENABLED || USAGE_REPORTS_ENABLED) && c.kind === 'ok' && c.usage) {
@@ -2357,6 +2555,190 @@ async function rtEstimateJob($, rec, text, key, rows, runtime, requestEpoch) {
     await rtNoteError($, 'estimate', new Error('network'), { count: false })
     return { kind: 'error', code: 'network', latencyMs: rec.latencyMs ?? 0, doneMs: await $.clock.now() }
   }
+}
+
+
+
+
+
+
+
+
+function rtOutcomesEnabled() {
+  return typeof UsageFlags === 'object' && UsageFlags !== null && UsageFlags.OUTCOMES_ENABLED === true &&
+    typeof Wire === 'object' && Wire !== null && typeof Wire.outcomesRequest === 'function' &&
+    typeof Wire.classifyOutcomesResponse === 'function' && typeof Wire.downgradeRouteRequest === 'function'
+}
+
+
+function rtOutcomeBuffer(runtime) {
+  if (!runtime) return null
+  if (!runtime.outcomes) runtime.outcomes = newOutcomeBuffer()
+  return runtime.outcomes
+}
+
+
+
+function rtOutcomesOn(runtime) {
+  if (!rtOutcomesEnabled()) return false
+  const buffer = rtOutcomeBuffer(runtime)
+  if (!buffer || !buffer.ready) return false
+  if (State.getSetting('usageReporting') !== 'on' || State.getSetting('authBlocked') === true) return false
+  const policy = typeof State.getDataPolicy === 'function' ? State.getDataPolicy() : null
+  return !(policy && policy.outcomes === false)
+}
+
+const rtRecRef = (rec) => (rec && typeof rec.decisionRef === 'string' ? rec.decisionRef : null)
+
+
+function rtOutcomeStamp(router, meter, begun) {
+  try {
+    if (!rtOutcomesEnabled() || !(begun.rec || router.armed === true)) return {}
+    return { oc: { share: State.getSetting('usageReporting') === 'on' && State.getSetting('authBlocked') !== true,
+      billing: billingOf(State.getSetting('planType'), meter.usage && meter.usage.rateLimits) } }
+  } catch (_) { return {} }
+}
+
+
+
+function rtOutcomeFacts(runtime, rec, nowMs) {
+  if (RM !== runtime || !rtOutcomesOn(runtime)) return null
+  const buffer = runtime.outcomes
+  if (!buffer.wantV3) return null
+  buffer.bindKey(rec.keyFingerprint, nowMs)
+  buffer.collect(T, getCostCalls(T), { nowMs, refOf: rtRecRef, billing: billingOf(State.getSetting('planType'), M.usage && M.usage.rateLimits) })
+
+
+
+  const batch = buffer.sawRef === true ? buffer.batches(nowMs, 1)[0] : undefined
+  return batch ? { facts: { contract_version: 3, last_outcome: batch.last_outcome }, ids: batch.ids } : { facts: { contract_version: 3 }, ids: [] }
+}
+
+
+function rtOutcomeBuilt(runtime, outcome, body) {
+  try {
+    const entries = body && body.routing && body.routing.last_outcome && body.routing.last_outcome.entries
+    if (runtime.outcomes && outcome && outcome.ids.length > 0 && !(Array.isArray(entries) && entries.length > 0)) runtime.outcomes.settle(outcome.ids)
+  } catch (_) { /* nothing */ }
+}
+
+
+function rtCarriesOutcome(req) {
+  try { return JSON.parse(req.init.body).routing.last_outcome.entries.length > 0 } catch (_) { return false }
+}
+
+
+
+function rtOutcomeAfter(runtime, rec, req, res, c, outcome) {
+  const buffer = runtime.outcomes
+  if (!buffer || !outcome || !res || !c) return
+  const carried = outcome.ids.length > 0 && rtCarriesOutcome(req)
+  if (res.status >= 200 && res.status < 300) {
+    if (carried) buffer.settle(outcome.ids)
+    const reply = c.parsed
+    if (reply && reply.last_outcome_ack) buffer.noteAck(reply.last_outcome_ack)
+    if (reply && typeof reply.decision_ref === 'string' && reply.decision_ref !== '') { buffer.noteRef(reply.decision_ref); rec.decisionRef = reply.decision_ref }
+  } else if (c.kind === 'plan_required') buffer.clear()
+  else if (carried && c.kind === 'http' && /^http_4\d\d$/.test(c.code)) buffer.settle(outcome.ids)
+}
+
+
+
+
+
+function rtOutcomeFlushStart($, e) {
+  const runtime = RM
+  if (!rtOutcomesOn(runtime) || runtime.outcomes.sawRef !== true || e.reason === 'logout') return null
+  const buffer = runtime.outcomes
+  const nowMs = Math.max(M.nowMs, RM.nowMs)
+  if (!(nowMs > 0)) return null
+  buffer.collect(T, getCostCalls(T), { nowMs, refOf: rtRecRef, billing: billingOf(State.getSetting('planType'), M.usage && M.usage.rateLimits) })
+  const batches = buffer.batches(nowMs, 3)
+  return batches.length > 0 ? rtRace($, rtOutcomeSend($, runtime, batches), OUTCOME_FLUSH_MS) : null
+}
+
+
+async function rtOutcomeSend($, runtime, batches) {
+  try {
+    const buffer = runtime.outcomes
+    const key = await readKey(iqAccess($))
+    if (typeof key !== 'string' || key.trim() === '' || await trafficOff(iqAccess($))) return
+    if (!buffer.bindKey(await fingerprintKey(key), runtime.nowMs)) return
+    const { base, dev } = destinationFrom(await safe($.settings.read({ source: 'user' })))
+    await Promise.allSettled(batches.map(async (batch) => {
+      const req = Wire.outcomesRequest({ base, key: key.trim(), version: RT_VERSION, dev, lastOutcome: batch.last_outcome })
+      if (req === null) { buffer.settle(batch.ids); return }
+
+      if (State.getSetting('usageReporting') !== 'on') return
+      applyDataFeaturesPreference(req, State.getSetting('usageReporting'))
+      const res = await $.http.fetch(req.url, req.init)
+      if (Wire.classifyOutcomesResponse(res).kind === 'ok') buffer.settle(batch.ids)
+    }))
+  } catch (_) { /* best effort: the daily totals cover what a missed flush loses */ }
+}
+
+
+
+
+
+
+async function rtNoticeSeen($) {
+
+  const tag = typeof State.getKeyTag === 'function' ? State.getKeyTag() : null
+  if (RM.noticeSeen && (RM.noticeSeen.key ?? null) === tag) return RM.noticeSeen
+  let seen = parseSeen(undefined, tag)
+  try {
+    if (RM.home) {
+      const path = pathIn(RM.home, RT_DIR, 'notices.json')
+      if (await $.fs.exists(path)) seen = parseSeen(await $.fs.read(path), tag)
+    }
+  } catch (_) { /* unreadable reads as told nothing */ }
+  RM.noticeSeen = seen
+  return seen
+}
+
+async function rtNoticeSave($) {
+  try {
+    if (RM.home && RM.noticeSeen) await $.fs.write(pathIn(RM.home, RT_DIR, 'notices.json'), seenText(RM.noticeSeen))
+  } catch (_) { /* told again next session */ }
+}
+
+async function rtNoticeProactive($) {
+  try {
+    if (!NOTICE_AT_PROMPT || !M.interactive || typeof State.getDataPolicy !== 'function') return
+    const notices = noticesFor(State.getDataPolicy())
+    if (notices.length === 0) return
+    const seen = await rtNoticeSeen($)
+    const fresh = unseen(notices, seen)
+    if (fresh.length === 0) return
+    RM.noticeSeen = markSeen(seen, fresh)
+    for (const notice of fresh) say($, notice.text)
+    await rtNoticeSave($)
+  } catch (_) { /* a notice never holds a prompt */ }
+}
+
+
+async function rtNoticeLines($) {
+  try {
+    if (typeof State.getDataPolicy !== 'function') return []
+    const notices = noticesFor(State.getDataPolicy())
+    if (notices.length === 0) return []
+    const seen = await rtNoticeSeen($)
+    if (unseen(notices, seen).length > 0) { RM.noticeSeen = markSeen(seen, notices); await rtNoticeSave($) }
+    return notices.map((notice) => notice.text)
+  } catch (_) { return [] }
+}
+
+
+
+async function rtSharingRefusedLine($) {
+  try {
+    if (R.failureNotices.has('sharing_required')) return
+    R.failureNotices.add('sharing_required')
+    say($, SHARING_REFUSED_TEXT)
+    const told = typeof State.getDataPolicy === 'function' ? noticesFor(State.getDataPolicy()).filter((notice) => notice.id === 'sharing') : []
+    if (told.length > 0) { RM.noticeSeen = markSeen(await rtNoticeSeen($), told); await rtNoticeSave($) }
+  } catch (_) { /* nothing */ }
 }
 
 function rtTurnStart(e) {
@@ -2602,6 +2984,16 @@ async function rtDecide($, rec) {
       rec.latencyMs = c.latencyMs
       settleNone(R, rec, 'error', 'error', 'http_429')
       await rtNoteError($, 'iq', new Error('http_429'), { count: false })
+    } else if (c.kind === 'plan_required' && c.local === true) {
+
+
+      rec.latencyMs = 0
+      settleNone(R, rec, 'paused', 'paused')
+    } else if (c.kind === 'sharing_required') {
+
+
+      rec.latencyMs = typeof c.latencyMs === 'number' ? c.latencyMs : null
+      settleNone(R, rec, 'error', 'error', 'sharing_required')
     } else if (['plan_required', 'allowance', 'free_quota', 'free_daily', 'auth_required', ...(LIMIT_AWARE_ENABLED ? ['no_usage'] : [])].includes(c.kind)) {
 
       rec.latencyMs = typeof c.latencyMs === 'number' ? c.latencyMs : null
@@ -2626,6 +3018,7 @@ async function rtDecide($, rec) {
 
 function rtLineFor($, rec, nowMs) {
   if (!['timeout', 'error', 'paused'].includes(rec.phase)) return
+  if (rec.error === 'sharing_required') { void rtSharingRefusedLine($); return }
 
 
   if (rec.reason === 'backoff' || rec.error === 'http_429') {
@@ -2787,6 +3180,7 @@ async function rtEnd($, e, routingWasOn = R.armed) {
     RM.requestEpoch += 1
     RM.typedPrompts = []
     RM.unseenHistory = e.reason === 'resume'
+    if (RM.outcomes && typeof RM.outcomes.restart === 'function') RM.outcomes.restart()
   }
   if (!RM.ready) return
   const open = []
@@ -3003,6 +3397,7 @@ async function rtCommand($, e) {
     $.ui.invalidate('ui.render')
     const lines = [onLine(R, nowMs)]
     if (serverMode()) lines.push(State.getSetting('subagentRouting') === true ? SUB_TEXT.pubStatusOn : SUB_TEXT.pubStatusOff)
+    if (typeof rtNoticeLines === 'function') lines.push(...await rtNoticeLines($))
     return { text: lines.join('\n') }
   }
   if (arg === 'off') {
@@ -3019,10 +3414,14 @@ async function rtCommand($, e) {
   if (arg === 'status' || arg === '') {
     if (RM.ready) await rtGates($)
     const lines = statusLines(R, nowMs)
-    const measured = sessionMeter(currentMeterView(false), T).session.measured
-    if (R.armed && measured) lines.push(measuredSpendLine(measured), estimatedSavingsText(measured.saved_usd), SAVINGS_NOTE)
+    const session = sessionMeter(currentMeterView(false), T).session
+    if (T.agentRun && State.getSetting('agentRunsForecast') === true) session.remaining_likely_usd = T.agentRun.remainingLikelyUsd
+    const measured = session.measured
+    if (measured || session.goal_outlook || session.prompt_series?.length) lines.push(...sessionDisplayLines(session))
+    if (R.armed && measured) lines.push(estimatedSavingsText(measured.saved_usd), SAVINGS_NOTE)
     if (KEEP_ROUTING_ON_ENABLED === true && State.getSetting('keepRoutingOn') === true && State.getSetting('routingEligible') === false && !lines.includes(TEXT.pausedPlan) && !lines.includes(TEXT.pausedPlanRefused)) lines.push(TEXT.pausedPlan)
     if (serverMode()) lines.push(State.getSetting('subagentRouting') === true ? SUB_TEXT.pubStatusOn : SUB_TEXT.pubStatusOff)
+    if (typeof rtNoticeLines === 'function') lines.push(...await rtNoticeLines($))
     return { text: lines.map(displayText).join('\n') }
   }
   return { text: TEXT.usage }

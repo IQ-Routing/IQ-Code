@@ -1,14 +1,15 @@
 import { newPlanType } from './plan_type.js'
 import { newLimitSavings } from './limit_savings.js'
 import { newReceipt } from './receipt.js'
-import { normalizeReportModel, REPORT_BILLING_MODES } from './usage_report.js'
+import { normalizeReportModel } from './usage_report.js'
 
 
 
 const integer = (x) => Number.isSafeInteger(x) && x >= 0
 const finite = (x) => typeof x === 'number' && Number.isFinite(x)
 const creditMode = (mode) => mode === 'extra_usage' || mode === 'cloud_credits'
-const validMode = (mode) => REPORT_BILLING_MODES.includes(mode)
+const BILLING_MODES = ['api', 'subscription', 'extra_usage', 'cloud_credits', 'unknown']
+const validMode = (mode) => BILLING_MODES.includes(mode)
 const familyCount = (n) => integer(n) && n <= 5 ? n : 0
 
 export function newUsageSession(report = null) {
@@ -64,8 +65,10 @@ export function newUsageSession(report = null) {
     const d = detector.view()
     const normalized = normalizeReportModel(model)
     const u = usage || {}
-    const complete = normalized !== 'unknown' && !!price && price.priced === true &&
-      ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'].every((k) => integer(u[k]))
+    const countsKnown = ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'].every((k) => integer(u[k]))
+    const complete = normalized !== 'unknown' && !!price && price.priced === true && countsKnown
+
+    const usageComplete = normalized !== 'unknown' && countsKnown
     const tokens = {
       inputTokens: integer(u.input_tokens) ? u.input_tokens : 0,
       outputTokens: integer(u.output_tokens) ? u.output_tokens : 0,
@@ -85,7 +88,7 @@ export function newUsageSession(report = null) {
 
     if (billingMode === 'subscription' || billingMode === 'api') d.planType = billingMode
     const tags = limits.observe({ actualUsd, complete, billingMode })
-    const fact = { model: normalized, actualUsd, complete, tokens, pricing, changed, detector: d,
+    const fact = { model: normalized, actualUsd, complete, usageComplete, tokens, pricing, changed, detector: d,
       at, reportEligible, reportEpoch: reportingEpoch, tags, billingMode, helperDecision,
       familiesExhaustedCount: familyCount(familiesExhaustedCount) }
     if (rec) {
@@ -109,7 +112,7 @@ export function newUsageSession(report = null) {
       const w = limits.snapshot().seven_day
       void report.observe({ planType: f.detector.planType, overridden: f.detector.overridden,
         model: f.model, actualUsd: f.actualUsd, savedUsd: f.complete ? savedUsd : null,
-        ...f.tokens, complete: f.complete, routed: decision === 'routed', completedAt: f.at,
+        ...f.tokens, complete: f.usageComplete, routed: decision === 'routed', completedAt: f.at,
         weeklyWindow: f.billingMode === 'subscription' ? f.tags.seven_day : null,
         weeklyCapacityUsd: f.billingMode === 'subscription' && f.tags.seven_day === w.epoch ? w.capacityUsd : null,
         billingMode: f.billingMode, planCalls: f.billingMode === 'subscription' ? 1 : 0,

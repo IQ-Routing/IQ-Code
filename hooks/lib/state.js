@@ -15,8 +15,8 @@ import { deadlineFrom, DEFAULT_DEADLINE_MS, COLD_DEADLINE_MS, ROUTE_IDLE_MS } fr
 
 
 export const HISTORY_MAX = 50
-export const SETTING_KEYS = ['advisorMode', 'budgetUnit', 'animation', 'subagentRouting', 'forecastSource', 'planType', 'usageReporting', 'planTier', 'allowFable', 'fableBilling', 'keepRoutingOn', 'authBlocked', 'routingEligible']
-export const DEFAULT_SETTINGS = { advisorMode: 'keep', budgetUnit: 'usd', animation: true, subagentRouting: FORCE_SERVER, forecastSource: FORCE_SERVER ? 'server' : 'local', planType: 'auto', usageReporting: 'on', planTier: 'unknown', allowFable: false, fableBilling: 'auto', keepRoutingOn: false, authBlocked: false, routingEligible: true }
+export const SETTING_KEYS = ['advisorMode', 'budgetUnit', 'animation', 'subagentRouting', 'forecastSource', 'agentRunsForecast', 'planType', 'usageReporting', 'planTier', 'allowFable', 'fableBilling', 'keepRoutingOn', 'authBlocked', 'routingEligible']
+export const DEFAULT_SETTINGS = { advisorMode: 'keep', budgetUnit: 'usd', animation: true, subagentRouting: FORCE_SERVER, forecastSource: FORCE_SERVER ? 'server' : 'local', agentRunsForecast: false, planType: 'auto', usageReporting: 'on', planTier: 'unknown', allowFable: false, fableBilling: 'auto', keepRoutingOn: false, authBlocked: false, routingEligible: true }
 export const DASHBOARD_SETTING_KEYS = ['advisorMode', 'budgetUnit', 'animation', 'defaultTaskBudget']
 SETTING_KEYS.push('defaultTaskBudget')
 DEFAULT_SETTINGS.defaultTaskBudget = null
@@ -40,8 +40,115 @@ let sessionChoices = {}
 let settingsSessionActive = false
 let usageReportingSessionOnly = false
 
+
+
+let dataPolicy = null
+
+
+
+
+let dataPolicyKey = null
+let activeKey = null
+
+
+const SHARING_MODES = ['not_collected', 'member_choice', 'required']
+const MAX_POLICY_VERSION = 2147483647
+
+
+function cleanLabel(v) {
+  if (typeof v !== 'string') return null
+  const s = v.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)
+  return s === '' ? null : s
+}
+
+function cleanRanksNotice(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v) || typeof v.starts_on !== 'string') return null
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v.starts_on)
+  if (!m) return null
+  return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).toISOString().slice(0, 10) === v.starts_on ? { starts_on: v.starts_on } : null
+}
+
+
+
+export function cleanDataPolicy(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+  if (!SHARING_MODES.includes(v.share_usage_facts) || typeof v.outcomes !== 'boolean' || typeof v.daily_totals !== 'boolean' ||
+      !Number.isSafeInteger(v.policy_version) || v.policy_version < 0 || v.policy_version > MAX_POLICY_VERSION) return null
+
+  const collected = v.share_usage_facts !== 'not_collected'
+  return { share_usage_facts: v.share_usage_facts, outcomes: collected && v.outcomes, daily_totals: collected && v.daily_totals,
+    policy_version: v.policy_version, workspace_name: cleanLabel(v.workspace_name), ranks_notice: cleanRanksNotice(v.ranks_notice) }
+}
+
+
+export function keyTagOf(fingerprint) {
+  return typeof fingerprint === 'string' && /^[0-9a-f]{16,64}$/.test(fingerprint) ? fingerprint.slice(0, 16) : null
+}
+
+const cleanKeyTag = (v) => (typeof v === 'string' && /^[0-9a-f]{16}$/.test(v) ? v : null)
+
+
+export function setKeyTag(tag) {
+  const next = cleanKeyTag(tag)
+  if (next === activeKey) return false
+  activeKey = next
+  notify()
+  return true
+}
+
+export function getKeyTag() {
+  return activeKey
+}
+
+
+function livePolicy() {
+  return dataPolicy !== null && dataPolicyKey === activeKey ? dataPolicy : null
+}
+
+
+
+function adoptDataPolicy(next, tag) {
+  const key = next === null ? null : cleanKeyTag(tag)
+  if (tag !== null && tag !== undefined && activeKey !== null && cleanKeyTag(tag) !== activeKey) return false
+  if (JSON.stringify(next) === JSON.stringify(dataPolicy) && key === dataPolicyKey) return false
+  const before = dataPolicyKey
+  dataPolicy = next
+  dataPolicyKey = key
+  persistNow({ data_policy: next, ...(key !== null || before !== null ? { data_policy_key: key } : {}) })
+  notify()
+  return true
+}
+
+export function getDataPolicy() {
+  const policy = livePolicy()
+  return policy === null ? null : { ...policy, ranks_notice: policy.ranks_notice ? { ...policy.ranks_notice } : null }
+}
+
+
+export function sharingRequired() {
+  const policy = livePolicy()
+  return policy !== null && policy.share_usage_facts === 'required'
+}
+
+
+export function getSharing() {
+  const policy = livePolicy()
+  return { required: sharingRequired(), effective: getSetting('usageReporting') === 'on' ? 'on' : 'off',
+    workspace: policy === null ? null : policy.workspace_name, policyVersion: policy === null ? null : policy.policy_version }
+}
+
+
+
+export function dailyTotalsAllowed() {
+  const policy = livePolicy()
+  return policy !== null && policy.daily_totals === true && getSetting('usageReporting') === 'on' && getSetting('authBlocked') !== true
+}
+
 function resolvedSettings() {
   const out = { ...store.settings }
+
+
+  if (sharingRequired()) out.usageReporting = 'on'
   if (!settingsSessionActive) return out
   for (const k of DASHBOARD_SETTING_KEYS) out[k] = dashboard ? dashboard[k] : DEFAULT_SETTINGS[k]
   Object.assign(out, sessionChoices)
@@ -60,10 +167,13 @@ export function startSettingsSession() {
   notify()
 }
 
-export function stageDashboardDefaults(value) {
+export function stageDashboardDefaults(value, keyTag = null) {
   const ok = value && typeof value === 'object' && !Array.isArray(value) && DASHBOARD_SETTING_KEYS.every((k) => valid(k, value[k])) &&
     !(value.budgetUnit === 'plan_pct' && value.defaultTaskBudget > 100)
   pendingDashboard = ok ? Object.fromEntries(DASHBOARD_SETTING_KEYS.map((k) => [k, value[k]])) : null
+
+
+  if (ok) adoptDataPolicy(cleanDataPolicy(Object.hasOwn(value, 'data_policy') ? value.data_policy : value.dataPolicy), keyTag)
 }
 
 
@@ -205,7 +315,7 @@ function valid(k, v) {
   if (k === 'planTier') return ['pro', 'max', 'team_standard', 'team_premium', 'enterprise', 'unknown'].includes(v)
   if (k === 'allowFable') return typeof v === 'boolean'
   if (k === 'fableBilling') return ['auto', 'plan_share', 'usage_credits'].includes(v)
-  return ['animation', 'subagentRouting', 'keepRoutingOn', 'authBlocked', 'routingEligible'].includes(k) ? typeof v === 'boolean' : false
+  return ['animation', 'subagentRouting', 'agentRunsForecast', 'keepRoutingOn', 'authBlocked', 'routingEligible'].includes(k) ? typeof v === 'boolean' : false
 
 }
 
@@ -253,6 +363,8 @@ export function loadSettings(obj) {
   next.defaultTaskBudget = null
   next.subagentRouting = DEFAULT_SETTINGS.subagentRouting
   store.settings = next
+  dataPolicy = cleanDataPolicy(o.data_policy)
+  dataPolicyKey = dataPolicy === null ? null : cleanKeyTag(o.data_policy_key)
   if (LIMIT_AWARE_ENABLED && Object.hasOwn(o, 'limitReading')) limitReading = cleanLimitReading(o.limitReading)
   store.pending = false
   store.pendingPatch = {}
@@ -281,6 +393,11 @@ export function refreshRoutingConsent(obj) {
   for (const key of ['keepRoutingOn', 'authBlocked', 'routingEligible']) {
     store.settings[key] = valid(key, value[key]) ? value[key] : DEFAULT_SETTINGS[key]
     delete store.pendingPatch[key]
+  }
+
+  if (!Object.hasOwn(store.pendingPatch, 'data_policy')) {
+    dataPolicy = cleanDataPolicy(value.data_policy)
+    dataPolicyKey = dataPolicy === null ? null : cleanKeyTag(value.data_policy_key)
   }
   store.pending = Object.keys(store.pendingPatch).length > 0
   notify()
@@ -316,7 +433,7 @@ export function saveSettings(patch, write, guard = () => true) {
         sessionChoices = beforeChoices
 
         const restrictive = { keepRoutingOn: false, authBlocked: true, routingEligible: false }
-        const rollback = Object.fromEntries(Object.keys(actualPatch).map(key => [key, Object.hasOwn(restrictive, key) ? restrictive[key] : key === 'limitReading' ? limitReading : before[key]]))
+        const rollback = Object.fromEntries(Object.keys(actualPatch).map(key => [key, Object.hasOwn(restrictive, key) ? restrictive[key] : key === 'limitReading' ? limitReading : key === 'data_policy' ? dataPolicy : key === 'data_policy_key' ? dataPolicyKey : before[key]]))
         for (const key of Object.keys(restrictive)) if (Object.hasOwn(rollback, key)) store.settings[key] = restrictive[key]
         try { await write(settingsText(), rollback) } catch (_) {
           store.settings.authBlocked = true
@@ -329,6 +446,15 @@ export function saveSettings(patch, write, guard = () => true) {
       }
       if (Object.hasOwn(values, 'usageReporting')) usageReportingSessionOnly = false
       if (merged && Object.hasOwn(merged, 'usageReporting')) refreshUsageReporting(storedUsageReporting(merged))
+
+      if (merged && typeof merged === 'object' && Object.hasOwn(merged, 'data_policy') && !Object.hasOwn(values, 'data_policy')) {
+        const learned = cleanDataPolicy(merged.data_policy)
+        const learnedKey = learned === null ? null : cleanKeyTag(merged.data_policy_key)
+
+        if (learned === null || learnedKey === activeKey) {
+          if (JSON.stringify(learned) !== JSON.stringify(dataPolicy) || learnedKey !== dataPolicyKey) { dataPolicy = learned; dataPolicyKey = learnedKey; notify() }
+        }
+      }
 
       let consentChanged = false
       if (merged && typeof merged === 'object') for (const key of ['keepRoutingOn', 'authBlocked', 'routingEligible']) {
@@ -362,7 +488,7 @@ export function flushSettings(write) {
 export function settingsText() {
   const saved = { ...store.settings }
   for (const k of SESSION_ONLY_KEYS) delete saved[k]
-  return JSON.stringify({ v: 1, ...saved, ...(LIMIT_AWARE_ENABLED ? { limitReading } : {}) }, null, 1) + '\n'
+  return JSON.stringify({ v: 1, ...saved, ...(LIMIT_AWARE_ENABLED ? { limitReading } : {}), ...(dataPolicy === null ? {} : { data_policy: dataPolicy, ...(dataPolicyKey === null ? {} : { data_policy_key: dataPolicyKey }) }) }, null, 1) + '\n'
 }
 
 
@@ -441,6 +567,7 @@ export function pushHistory(sessionId, h) {
     from: side(h.from),
     to: side(h.to),
     reason: typeof h.reason === 'string' ? h.reason : '',
+    ...(typeof h.cappedFamily === 'string' && /^[a-z]{1,16}$/.test(h.cappedFamily) ? { cappedFamily: h.cappedFamily } : {}),
     estSavedUsd: isNum(h.estSavedUsd) ? r6(h.estSavedUsd) : null,
   })
   while (s.history.length > HISTORY_MAX) s.history.shift()
@@ -463,6 +590,9 @@ export function resetSession(sessionId, keepSessionOnly = false) {
 
 export function resetAll() {
   usageReportingSessionOnly = false
+  dataPolicy = null
+  dataPolicyKey = null
+  activeKey = null
   settingsSessionActive = false
   dashboard = null
   pendingDashboard = undefined

@@ -1,3 +1,4 @@
+import { promptStats } from './goal.js'
 import { measuredPace } from './measured_cost.js'
 
 
@@ -219,12 +220,35 @@ export function measuredDollars(value) {
 }
 
 
-export function measuredSpendLine(measured) {
+export function measuredSpendLine(measured, remainingLikelyUsd = null) {
   if (!measured || typeof measured !== 'object' || !Object.prototype.hasOwnProperty.call(measured, 'paid_usd')) return null
   const paid = measuredDollars(measured.paid_usd) + (isNum(measured.paid_usd) && measured.paid_complete === false ? '+' : '')
   const hourly = measuredPace(measured)
   const pace = hourly !== null ? SEP + '~' + measuredDollars(hourly) + '/hour' : ''
-  return 'this session: ' + paid + ' spent so far' + pace
+  const likely = isNum(remainingLikelyUsd) && remainingLikelyUsd >= 0 ? SEP + 'likely ~' + measuredDollars(remainingLikelyUsd) + ' more (estimate)' : ''
+  return 'this session: ' + paid + ' spent so far' + pace + likely
+}
+
+export function promptSplitLine(series) {
+  const stats = promptStats(series)
+  if (stats.count < 5) return null
+  const parts = []
+  if (stats.helpers.count) parts.push('prompts with helpers: ' + stats.helpers.count + ', ~' + measuredDollars(stats.helpers.median) + ' each')
+  if (stats.alone.count) parts.push('alone: ' + stats.alone.count + ', ~' + measuredDollars(stats.alone.median) + ' each')
+  return parts.length ? parts.join(SEP) : null
+}
+
+export function goalLine(outlook) {
+  if (!outlook) return null
+  if (outlook.floor) return 'this session: ' + measuredDollars(outlook.spentUsd || 0) + '+ spent so far' + SEP + 'goal estimate unavailable after resume'
+  if (outlook.state !== 'available') return 'estimate after a few prompts'
+  return 'this session: about ' + measuredDollars(outlook.totalUsd) + ' in total by the goal (estimate)' + SEP + measuredDollars(outlook.spentUsd) + ' spent so far'
+}
+
+export function sessionDisplayLines(session) {
+  if (!session) return []
+  return [measuredSpendLine(session.measured, session.remaining_likely_usd),
+    promptSplitLine(session.prompt_series), goalLine(session.goal_outlook)].filter(Boolean)
 }
 
 

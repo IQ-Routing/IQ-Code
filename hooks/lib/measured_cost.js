@@ -89,6 +89,7 @@ export function measureCall(pricer, { model, effort = null, named = null, usage,
   const extras = extraPasses(usage, model)
   const passes = responsePasses(usage, model, advisorCalls, extras)
   const actual = tokens.missing.length ? { usd: null, missing: [] } : priceClasses(pricer, model, tokens.usage, passes, usage?.speed)
+  const reportedCalls = actual.usd === null ? [] : [{ model, paid_usd: actual.usd, usage: { ...tokens.usage } }]
   let paidComplete = tokens.missing.length === 0 && actual.usd !== null
   const namedEffortKnown = (typeof named?.effort === 'string' && named.effort.length > 0) || (typeof named?.effort === 'number' && Number.isFinite(named.effort))
   const baseline = !named?.model || !namedEffortKnown || tokens.missing.length ? { usd: null, missing: [] } : priceClasses(pricer, named.model, tokens.usage, passes, usage?.speed)
@@ -103,6 +104,7 @@ export function measureCall(pricer, { model, effort = null, named = null, usage,
     const a = t.missing.length ? { usd: null, missing: t.missing } : priceClasses(pricer, pass.model, t.usage, 1, pass.usage?.speed)
     const baselineModel = pass.type === 'advisor_message' ? pass.model : named?.model
     const b = !baselineModel || t.missing.length ? { usd: null, missing: t.missing } : priceClasses(pricer, baselineModel, t.usage, 1, pass.usage?.speed)
+    if (a.usd !== null) reportedCalls.push({ model: pass.model, paid_usd: a.usd, usage: { ...t.usage } })
     if (a.usd === null || b.usd === null) missing.push('extra_pass')
     if (a.usd === null) paidComplete = false
     actual.usd = actual.usd === null && a.usd === null ? null : (actual.usd ?? 0) + (a.usd ?? 0)
@@ -118,7 +120,7 @@ export function measureCall(pricer, { model, effort = null, named = null, usage,
 
   const saved = skipped ? penalty > 0 ? -penalty : 0 : complete ? baseline.usd - actual.usd - penalty : null
   return { model, effort, named_model: named?.model || null, named_effort: named?.effort ?? null,
-    usage: tokens.usage, paid_usd: actual.usd, baseline_usd: baseline.usd,
+    usage: tokens.usage, reportedCalls, paid_usd: actual.usd, baseline_usd: baseline.usd,
     rebuild_debit_usd: penalty, saved_usd: excludeSavings ? 0 : saved,
     ...(excludeSavings ? { savings_excluded: true } : {}),
     percent: !excludeSavings && saved !== null && baseline.usd > 0 ? 100 * saved / baseline.usd : null,

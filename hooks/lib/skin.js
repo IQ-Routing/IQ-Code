@@ -6,15 +6,16 @@ import { FORCE_SERVER } from './runtime_mode.js'
 
 
 import { shortModel, fit, fitChunks, fitText, joinGroups, rowWidth, bandModel, paneTabs, sessionCostLines, planPauseLine, cacheStayText, measuredCostLines } from './ui.js'
-import { sessionParts, promptParts, estimatedSavingsText, SAVINGS_NOTE, measuredDollars, measuredSpendLine, totalIsFloor, floorNotes, usd, percent, plural, count, resetText, stamp, hours, tokenSize, LABEL, noUsageLine, limitPlanLines, familyLimitLine, LIMIT_SETTINGS_TEXT, PLAN_TYPE_CHOICES, PLAN_TIER_CHOICES, FABLE_BILLING_CHOICES, authKindLine, receiptBillingTurn, receiptBillingTotals, windowReset, WINDOW_RESET } from './format.js'
+import { sessionParts, promptParts, estimatedSavingsText, SAVINGS_NOTE, measuredDollars, measuredSpendLine, sessionDisplayLines, goalLine, promptSplitLine, totalIsFloor, floorNotes, usd, percent, plural, count, resetText, stamp, hours, tokenSize, LABEL, noUsageLine, limitPlanLines, familyLimitLine, LIMIT_SETTINGS_TEXT, PLAN_TYPE_CHOICES, PLAN_TIER_CHOICES, FABLE_BILLING_CHOICES, authKindLine, receiptBillingTurn, receiptBillingTotals, windowReset, WINDOW_RESET } from './format.js'
 import { modelFamily } from './limits.js'
 import { FORECAST_TEXT } from './server_forecast.js'
 import { cacheClock } from './view_model.js'
 import { displayText } from './iq_client.js'
-import { SAVINGS_MODES_ENABLED, USAGE_REPORTS_ENABLED, LIMIT_AWARE_ENABLED } from './usage_flags.js'
+import { SAVINGS_MODES_ENABLED, LIMIT_AWARE_ENABLED } from './usage_flags.js'
 import { savingsModes, savingsPlanRows } from './savings_modes.js'
 import { receiptText } from './receipt.js'
 import { effortRaise, modelRaise } from './models.js'
+import { seatLimitText } from './router.js'
 
 const SEP = ' · '
 const SHORT = 'API-eq.'
@@ -33,7 +34,7 @@ function modeOf(view) {
 }
 
 
-export const PRODUCT_VERSION = '1.2.4'
+export const PRODUCT_VERSION = '1.2.5'
 
 
 export const WORDS = {
@@ -283,7 +284,7 @@ export function budgetWarning(view) {
 
 
 export function forecastChunk(view, meter) {
-  const text = measuredSpendLine(meter?.session?.measured)
+  const text = measuredSpendLine(meter?.session?.measured, meter?.session?.remaining_likely_usd) || goalLine(meter?.session?.goal_outlook)
   if (text) return { text, style: 'dim' }
   return legacySessionForecast(view, { spentUsd: meter?.session?.usd ?? meter?.spentUsd,
     advisorUnpriced: meter?.session?.advisorUnpriced ?? meter?.advisorUnpriced,
@@ -364,6 +365,7 @@ export function reasonText(h) {
   if (!h) return ''
   if (h.scope === 'subagent') return subagentReason(h)
   if (cacheStayText(h)) return cacheStayText(h)
+  if (seatLimitText(h)) return seatLimitText(h)
   if (isStr(h.reason) && REASON[h.reason]) return REASON[h.reason]
   if (h.phase === 'applied' && isStr(h.tier)) return h.tier + ' prompt'
   if (h.phase === 'kept') return 'kept your model'
@@ -416,7 +418,7 @@ function homeTab(a) {
   const counts = v?.routing?.counts
   if (counts) add('plain', plural(counts.promptsRated ?? ((counts.routed || 0) + (counts.kept || 0)), 'prompt', 'prompts') + ' rated' + SEP + plural(counts.subagentsRated || 0, 'subagent', 'subagents') + ' rated')
   if (m?.session?.measured) {
-    add('plain', measuredSpendLine(m.session.measured) + ' (' + SHORT + ')')
+    for (const line of sessionDisplayLines(m.session)) add('plain', line + (line.startsWith('this session:') ? ' (' + SHORT + ')' : ''))
     add(m.session.measured.saved_usd < 0 ? 'warn' : 'plain', estimatedSavingsText(m.session.measured.saved_usd))
   } else if (m && m.session && isNum(m.session.calls) && m.session.calls > 0) {
     add('plain', usd(m.session.usd) + (totalIsFloor(m.session) ? '+' : '') + ' (' + SHORT + ')' + SEP + plural(m.session.calls, 'call', 'calls') + (isNum(m.session.active_hours) && m.session.active_hours >= 0.02 ? SEP + hours(m.session.active_hours) + ' active' : ''))
@@ -441,6 +443,7 @@ function homeTab(a) {
     else add('dim', 'Routing is off. No prompts or subagent briefs are sent to IQ.')
     add('dim', FORCE_SERVER ? BRIEF_NOTE_SWITCH : BRIEF_NOTE)
   }
+  add('dim', 'Set /iq-goal 3h or /iq-goal 40 prompts for a whole-session estimate; /iq-goal status or /iq-goal off.')
   const forecast = m?.session?.measured ? null : forecastChunk(v, m)
   if (forecast) add(forecast.style, forecast.text)
   const cc = cacheChunk(v, a.nowMs)
@@ -561,12 +564,15 @@ function settingsTab(a) {
       key: 'fable-billing-' + value, label: ((s.fableBilling || 'auto') === value ? '● ' : '') + label, do: { kind: 'set', key: 'fableBilling', value },
     })) })
   }
-  add('plain', 'Share usage facts: ' + (s.usageReporting === 'off' ? 'off' : 'on'))
-  L.push({ controls: [['on', 'On', 's'], ['off', 'Off', 'n']].map(([value, label, hotkey]) => ({ key: 'usage-reporting-' + value,
-    label: ((s.usageReporting === 'off' ? 'off' : 'on') === value ? '● ' : '') + label, hotkey, do: { kind: 'set', key: 'usageReporting', value } })) })
-  add('dim', 'Lets IQ keep derived numbers about routed requests (no prompt text). Turn off any time.')
-  if (USAGE_REPORTS_ENABLED) {
-    add('dim', a.view && a.view.savings && a.view.savings.reportingActive ? 'Usage reporting is on while routing is on.' : 'Usage reporting is off on this device.')
+  if (a.view && a.view.sharing && a.view.sharing.required === true) {
+
+    add('plain', 'Share usage facts: On, required by your workspace')
+    add('dim', 'Lets IQ keep derived numbers about routed requests (no prompt text).')
+  } else {
+    add('plain', 'Share usage facts: ' + (s.usageReporting === 'off' ? 'off' : 'on'))
+    L.push({ controls: [['on', 'On', 's'], ['off', 'Off', 'n']].map(([value, label, hotkey]) => ({ key: 'usage-reporting-' + value,
+      label: ((s.usageReporting === 'off' ? 'off' : 'on') === value ? '● ' : '') + label, hotkey, do: { kind: 'set', key: 'usageReporting', value } })) })
+    add('dim', 'Lets IQ keep derived numbers about routed requests (no prompt text). Turn off any time.')
   }
   const on = (b) => (b ? 'on' : 'off')
   const routingOn = !!(a.view && a.view.routing && a.view.routing.on)
@@ -636,6 +642,10 @@ export function skinTabs(a) {
     ...sessionCostLines(a.meter),
   ] : [...base[1].lines, ...(session ? floorNotes(session).map((text) => ({ style: 'warn', text })) : []), ...cacheLines]
   if (forecast) costLines.push(forecast)
+  const goal = session?.measured ? goalLine(session.goal_outlook) : null
+  if (goal) costLines.push({ text: goal, style: 'dim' })
+  const split = promptSplitLine(session?.prompt_series)
+  if (split) costLines.push({ text: split, style: 'dim' })
   const mode = modeOf(a.view)
   if (mode && !(session && session.measured)) {
     if (a.view.savings.planType === 'subscription') for (const l of costLines) if (l.text && l.text.includes('$')) l.style = 'dim'

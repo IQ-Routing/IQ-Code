@@ -1,7 +1,7 @@
 import { LIMIT_AWARE_ENABLED } from './usage_flags.js'
 
 import { dayOf, isoOf, sha256Hex } from './util.js'
-import { validateAnswer, rankOf, effortRank, sameModel, displayModel, effortLabel, sameChoice, canonicalModel, applicableChoice, supportsEffort, effortRaise, modelRaise } from './models.js'
+import { validateAnswer, rankOf, effortRank, sameModel, displayModel, effortLabel, sameChoice, canonicalModel, applicableChoice, supportsEffort, effortRaise, modelRaise, familyOf, knownFamily } from './models.js'
 import { DEFAULT_DEADLINE_MS, COLD_DEADLINE_MS, cleanText, scrub, MAX_HISTORY_MESSAGES, SYSTEM_LINE, FREE_ROUTING, ROUTING_PLAN_TEXT, ROUTING_REFUSED_TEXT, ROUTING_KEY_TEXT, isFreePlan } from './iq_client.js'
 import { VERSION } from './pins.js'
 import { estimatedSavingsText, noUsageLine, NO_USAGE_FALLBACK, windowReset } from './format.js'
@@ -425,6 +425,7 @@ export function decide(R, c) {
   d.source = 'iq_block'
   d.block = 'used'
   d.reason = answer.reason
+  if (answer.cappedFamily) d.cappedFamily = answer.cappedFamily
 
   if (answer.keep === true || ['decision_unavailable', 'no_rating'].includes(answer.reason)) return d
   let choice = { model: answer.model, effort: answer.effort }
@@ -455,6 +456,7 @@ export function settleDecision(R, rec, d) {
   rec.choice = d.choice
   rec.chosen = { model: d.choice.model, effort: effortLabel(d.choice.effort) }
   rec.cacheAdvantageUsd = d.cacheAdvantageUsd ?? null
+  rec.cappedFamily = d.cappedFamily ?? null
   rec.stay = d.stay
   rec.block = d.block
   rec.error = d.error
@@ -792,6 +794,7 @@ export function routingState(R, nowMs) {
           source: cur.source,
           reason: cur.reason,
           ...(cur.cacheAdvantageUsd != null ? { cacheAdvantageUsd: cur.cacheAdvantageUsd } : {}),
+          ...(cur.cappedFamily ? { cappedFamily: cur.cappedFamily } : {}),
           iq_request_id: cur.iqRequestId,
           latency_ms: cur.latencyMs,
           stay: cur.stay ? { decision: cur.stay.decision } : null,
@@ -820,6 +823,7 @@ export function routingState(R, nowMs) {
         named: r.named ? { model: r.named.model, effort: r.named.effort } : null,
         reason: r.reason,
         ...(r.cacheAdvantageUsd != null ? { cacheAdvantageUsd: r.cacheAdvantageUsd } : {}),
+        ...(r.cappedFamily ? { cappedFamily: r.cappedFamily } : {}),
         latency_ms: r.latencyMs,
         est_saved_usd: r.done ? r6(recSaving(r)) : null,
       })),
@@ -886,6 +890,7 @@ export function lineFor(rec, nowMs, R) {
     return 'iq-route: back to ' + displayModel(own.model) + eff(own.effort) + ' mid-turn: ' + ({ l3: 'deploy', agents: 'helper agents', edits: 'file edits' }[rec.escalated.why] || rec.escalated.why)
   }
   if (rec.reason === 'trivial_turn') return 'iq-route: kept'
+  if ((rec.phase === 'kept' || rec.phase === 'applied') && seatLimitText(rec)) return 'iq-route: ' + seatLimitText(rec)
   if ((rec.phase === 'kept' || rec.phase === 'applied') && rec.reason === 'cache_warm_hold') {
     const amount = rec.cacheAdvantageUsd
     return 'iq-route: stayed: warm cache cheaper' + (typeof amount === 'number' && Number.isFinite(amount) && amount >= 0 ? ' by $' + amount.toFixed(2) : '')
@@ -929,6 +934,24 @@ export const TEXT = {
   pausedAllowance: "iq-route: paused. This month's routing decisions are used up; routing resumes on the 1st (UTC), and your model is used until then. See /iq.",
   off: 'iq-route: off.',
   reset: 'iq-route: reset. The next prompt is rated fresh.',
+
+
+  seat_model_limit: 'Your weekly {family} limit is reached, so IQ picked {model}. It resets Monday.',
+  seat_model_limit_none_lower: 'Your weekly {family} limit is reached. Nothing lower is free, so your model stays. Ask your admin.',
+}
+
+
+
+
+
+export function seatLimitText(r) {
+  if (!r || (r.reason !== 'seat_model_limit' && r.reason !== 'seat_model_limit_none_lower')) return null
+  const named = r.named || r.from
+  const picked = r.chosen || r.to
+  const family = knownFamily(r.cappedFamily) || familyOf(named && named.model)
+  return TEXT[r.reason]
+    .replace('{family}', family ? family[0].toUpperCase() + family.slice(1) : 'model')
+    .replace('{model}', picked && typeof picked.model === 'string' && picked.model !== '' ? displayModel(picked.model) : 'a lower model')
 }
 
 export function onLine(R, nowMs) {
