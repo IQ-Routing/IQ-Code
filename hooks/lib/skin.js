@@ -34,7 +34,13 @@ function modeOf(view) {
 }
 
 
-export const PRODUCT_VERSION = '1.2.5'
+export const PRODUCT_VERSION = '1.2.6'
+export const SESSION_ESTIMATES_TEXT = {
+  sharing: "Uses Share usage facts. Sends size counts, effort, and each main-session call's model, tokens and cost, never text.",
+  privacy: "Session cost and pace are measured locally from reported usage. With Session estimates on, IQ also estimates the rest of the session from size counts, effort, and each main-session call's model, tokens and cost, never text.",
+  notice: "Session estimates are now on: IQ receives size counts, effort, and each main-session call's model, tokens and cost, never text. Turn Session estimates off in /iq Settings.",
+  saveFailed: 'Could not save. Session estimates are off for this session only.',
+}
 
 
 export const WORDS = {
@@ -397,6 +403,7 @@ function homeTab(a) {
   const blank = () => L.push({ style: 'plain', text: ' ' })
   L.push({ mark: true })
   add('title', WORDS.product + SEP + 'v' + PRODUCT_VERSION)
+  if (a.sessionEstimatesNotice) add('dim', SESSION_ESTIMATES_TEXT.notice)
   add('dim', 'Routing, cost and plan for Claude Code. Prices are ' + LABEL + '; local savings use measured token classes.')
   blank()
   const m = a.meter
@@ -574,6 +581,11 @@ function settingsTab(a) {
       label: ((s.usageReporting === 'off' ? 'off' : 'on') === value ? '● ' : '') + label, hotkey, do: { kind: 'set', key: 'usageReporting', value } })) })
     add('dim', 'Lets IQ keep derived numbers about routed requests (no prompt text). Turn off any time.')
   }
+  const estimatesOn = s.sessionEstimates !== false && s.usageReporting !== 'off'
+  add('plain', 'Session estimates: ' + (estimatesOn ? 'on' : 'off'))
+  L.push({ controls: [[true, 'On', 'e'], [false, 'Off', 'z']].map(([value, label, hotkey]) => ({ key: 'session-estimates-' + value,
+    label: (estimatesOn === value ? '● ' : '') + label, hotkey, do: { kind: 'set', key: 'sessionEstimates', value } })) })
+  add('dim', s.usageReporting === 'off' ? 'Needs Share usage facts.' : SESSION_ESTIMATES_TEXT.sharing)
   const on = (b) => (b ? 'on' : 'off')
   const routingOn = !!(a.view && a.view.routing && a.view.routing.on)
   L.push({ style: 'plain', text: pad('Routing', 22) + on(routingOn) })
@@ -601,7 +613,7 @@ function settingsTab(a) {
   else add('dim', 'Either way an estimate is early and can be far off, most on long sessions. Prices are API-equivalent.')
   add('plain', ' ')
   if (FORCE_SERVER || s.forecastSource === 'server') {
-    add('dim', 'Session cost and pace are measured locally from reported usage. No server forecasts are requested for measured sessions.')
+    add('dim', SESSION_ESTIMATES_TEXT.privacy)
     add('dim', 'With routing on, IQ receives the prompt as submitted, including pasted text, and recent submitted prompts after a best-effort scrub and removal of known host context (about 8,000 tokens at most), plus model, effort, elapsed-time, token-count and session-activity-count facts (never commands, file names or output).')
     add('dim', FORCE_SERVER ? BRIEF_NOTE_SWITCH : BRIEF_NOTE)
   } else {

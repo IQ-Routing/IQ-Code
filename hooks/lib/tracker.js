@@ -567,6 +567,7 @@ export function onTurnComplete(T, a) {
     const h = T.helpers.get(a.agentId)
     if (h) {
       h.done = true
+      h.outcome = a.isAborted ? 'cancelled' : a.isError ? 'failed' : 'success'
       h.lastMs = a.nowMs
     }
     return { isMain: false, seg: null }

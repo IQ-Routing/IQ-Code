@@ -61,7 +61,7 @@ import { writeSessionStore } from './lib/session_store.js'
 import { classify } from './lib/consequence.js'
 import { trivialTurn } from './lib/trivial_turn.js'
 import { measureCall, rebuildDebit } from './lib/measured_cost.js'
-import { newAgentRunsClient } from './lib/agent_runs.js'
+import { newAgentRunsClient, markAgentRunsPrivate } from './lib/agent_runs.js'
 import { restoreAgentRun, saveAgentRun } from './lib/agent_run_store.js'
 import { newCostAsk } from './lib/cost_ask.js'
 import { readTranscriptUsage } from './lib/transcript_usage.js'
@@ -475,7 +475,9 @@ export function register(on, options = {}) {
   let lastReporting = State.getSetting('usageReporting')
   let lastAuthBlocked = State.getSetting('authBlocked')
   State.subscribe(() => {
-    if (!AGENT_RUNS_COST_ASK_ENABLED || State.getSetting('agentRunsForecast') !== true || State.getSetting('usageReporting') !== 'on') T.costAsk?.close()
+    const privateUsage = State.getSetting('sessionEstimates') !== true || State.getSetting('usageReporting') !== 'on'
+    if (T.measured && privateUsage !== (T.agentRunsConsentOff === true)) { markAgentRunsPrivate(T, getCostCalls(T)); T.agentRunsConsentOff = privateUsage }
+    if (!AGENT_RUNS_COST_ASK_ENABLED || State.getSetting('sessionEstimates') !== true || State.getSetting('usageReporting') !== 'on') T.costAsk?.close()
     const plan = State.getSetting('planType')
     const reporting = State.getSetting('usageReporting')
     const authBlocked = State.getSetting('authBlocked')
@@ -511,6 +513,7 @@ export function register(on, options = {}) {
     sessionOff = false
     authReset()
     await State.settingsSettled()
+    if (typeof T !== 'undefined') T.agentRunsClient = null
     State.loadSettings(null)
     try {
       await startMeter($, e)
@@ -788,6 +791,7 @@ export function register(on, options = {}) {
     } catch (err) {
       await rtNoteError($, 'turn.complete', err)
     }
+    if (e.agentId) { try { agentRunsStop($) } catch (_) {} }
     uiTurnDone()
     if (M.ready && !M.quiet) {
       try {
@@ -811,7 +815,14 @@ export function register(on, options = {}) {
   })
   on('classic.SubagentStop', async ($, e, next) => {
     const result = await next(e)
-    if (e.agent_id) await syncCostTranscript($, e.agent_transcript_path, e.agent_id)
+    if (e.agent_id) {
+      await syncCostTranscript($, e.agent_transcript_path, e.agent_id)
+      const helper = T.helpers?.get(e.agent_id) || {}
+      helper.done = true
+      helper.outcome = e.isAborted ? 'cancelled' : e.isError ? 'failed' : 'success'
+      T.helpers?.set(e.agent_id, helper)
+      try { agentRunsStop($) } catch (_) {}
+    }
     return result
   })
 
@@ -880,6 +891,7 @@ export function register(on, options = {}) {
 
   on('session.end', async ($, e, next) => {
     T.costAsk?.close()
+    try { agentRunsFinish($) } catch (_) {}
     const routingWasOn = R.armed
     sessionGeneration += 1
     authEnd()
@@ -1042,24 +1054,55 @@ export function register(on, options = {}) {
 
 function measuredMeter(isWorking) {
   const meter = sessionMeter(currentMeterView(isWorking), T)
-  if (State.getSetting('agentRunsForecast') === true && T.agentRun) meter.session.remaining_likely_usd = T.agentRun.remainingLikelyUsd
+  if (State.getSetting('sessionEstimates') === true && T.agentRun) meter.session.remaining_likely_usd = T.agentRun.remainingLikelyUsd
   return meter
 }
 
+function agentRunsFinish($) {
+  const tracker = T, state = tracker.agentRun
+  if (!state?.runId || !tracker.agentRunsClient || R.dirRefused || usageIdentity?.paid === false || isFreePlan(R.plan) || sessionOff ||
+      State.getSetting('sessionEstimates') !== true || State.getSetting('usageReporting') !== 'on') return
+  void (async () => {
+    if (await trafficOff(iqAccess($))) return
+    const key = await readKey(iqAccess($))
+    if (!key || tracker !== T) return
+    const destination = destinationFrom(await safe($.settings.read({ source: 'user' })))
+    await tracker.agentRunsClient.finish({ key, ...destination })
+  })().catch(() => {})
+}
+
+
+async function agentRunsRestore($) {
+  if (!M.ready || !M.sessionId || sessionOff || R.dirRefused || usageIdentity?.paid === false || isFreePlan(R.plan) ||
+      State.getSetting('sessionEstimates') !== true || State.getSetting('usageReporting') !== 'on') return
+  const tracker = T, meter = M
+  tracker.agentRun ||= TaskState.newAgentRunState()
+  const state = tracker.agentRun
+  const loading = state.loading
+  if (loading) return loading
+  if (await trafficOff(iqAccess($)) || tracker !== T || meter !== M || R.dirRefused || sessionOff || usageIdentity?.paid === false || isFreePlan(R.plan) ||
+      State.getSetting('sessionEstimates') !== true || State.getSetting('usageReporting') !== 'on') {
+    if (state.loading === loading) state.loading = null
+    return
+  }
+  state.loading ||= restoreAgentRun(state, iqAccess($), meter.home, meter.sessionId, !!tracker.boot, tracker.boot?.usd)
+  await state.loading
+}
+
 function agentRunsStop($, step = false) {
-  if (State.getSetting('agentRunsForecast') !== true || State.getSetting('usageReporting') !== 'on') {
-    if (typeof T !== 'undefined') T.costAsk?.close()
+  if (State.getSetting('sessionEstimates') !== true || State.getSetting('usageReporting') !== 'on') {
+    if (typeof T !== 'undefined') { T.costAsk?.close(); if (T.measured) markAgentRunsPrivate(T, getCostCalls(T)) }
     return
   }
   if (!AGENT_RUNS_COST_ASK_ENABLED) T.costAsk?.close()
-  if (!M.ready || !M.sessionId) return
+  if (!M.ready || !M.sessionId || R.dirRefused || usageIdentity?.paid === false || isFreePlan(R.plan)) return
   if (step && !AGENT_RUNS_COST_ASK_ENABLED) return
   const tracker = T, meter = M
   if (!tracker.measured) return
   tracker.agentRun ||= TaskState.newAgentRunState()
   const state = tracker.agentRun
   if (state.disabled) return
-  const live = () => tracker === T && meter === M && State.getSetting('agentRunsForecast') === true && State.getSetting('usageReporting') === 'on' && !sessionOff
+  const live = () => tracker === T && meter === M && State.getSetting('sessionEstimates') === true && State.getSetting('usageReporting') === 'on' && usageIdentity?.paid !== false && !R.dirRefused && !isFreePlan(R.plan) && !sessionOff
   if (AGENT_RUNS_COST_ASK_ENABLED && (!tracker.costAsk || tracker.costAsk.closed())) {
     tracker.agentRunsClient = null
     tracker.costAsk = newCostAsk({
@@ -1088,6 +1131,7 @@ function agentRunsStop($, step = false) {
     persist: value => saveAgentRun(iqAccess($), meter.home, meter.sessionId, value),
     later: (ms, fn) => $.clock.after(ms, fn),
     fetch: async (url, init) => {
+      State.refreshSessionEstimates?.(await readDeviceSettings(iqAccess($)))
       if (!live() || await trafficOff(iqAccess($)) || !live()) return { skipped: true }
       return $.http.fetch(url, init)
     },
@@ -1098,7 +1142,7 @@ function agentRunsStop($, step = false) {
     const key = await readKey(iqAccess($))
     if (!key || !live()) return
     const destination = destinationFrom(await safe($.settings.read({ source: 'user' })))
-    state.loading ||= restoreAgentRun(state, iqAccess($), meter.home, meter.sessionId, !!tracker.boot)
+    state.loading ||= restoreAgentRun(state, iqAccess($), meter.home, meter.sessionId, !!tracker.boot, tracker.boot?.usd)
     await state.loading
     if (!live()) return
     if (live()) {
@@ -1108,12 +1152,12 @@ function agentRunsStop($, step = false) {
         const rows = call.measured?.reportedCalls || (call.measured ? [call.measured] : [])
         for (let i = 0; i < rows.length; i++) {
           const ref = await sha256Hex(new TextEncoder().encode(JSON.stringify([meter.bootAsOf || meter.startedMs || null, call.source, call.key, i])))
-          calls.push({ ...rows[i], usage_ref: ref })
+          calls.push({ ...rows[i], private: call.agentRunsPrivate === true, agentId: call.agentId || (call.source !== 'main' ? call.source : null), usage_ref: ref })
         }
       }
       const total = (state.localBase || 0) + current.paid_usd
       if (!live() || !state.runId && !calls.length && !(total > 0)) return
-      await tracker.agentRunsClient.stop({ enabled: true, calls, total, ask, key, ...destination,
+      await tracker.agentRunsClient.stop({ enabled: true, calls, total, privateThrough: tracker.agentRunsPrivateThrough === undefined ? 0 : (state.localBase || 0) + tracker.agentRunsPrivateThrough, privateHelperUsd: (state.helperBase || 0) + (tracker.agentRunsPrivateHelpers || 0), ask, key, ...destination,
         onQueued: () => {
           state.observed = { paid_usd: current.paid_usd, calls: current.calls, usage: { ...current.usage } }
           tracker.costAsk?.reported(current.paid_usd)
@@ -1168,7 +1212,7 @@ async function startMeter($, e) {
   const held = await safe($.session.turns())
   if (typeof held === 'number' && held > 0) T.resumed = true
   await maybeBootstrap($, false)
-  if (State.getSetting('agentRunsForecast') === true) agentRunsStop($)
+  if (State.getSetting('sessionEstimates') === true) void agentRunsRestore($).catch(() => {})
 }
 
 
@@ -1231,7 +1275,7 @@ async function maybeBootstrap($, force) { const turns = await safe($.session.tur
 async function onSubmit($, e) {
   const kind = e.origin && e.origin.kind
   if (!isHumanKind(kind)) return null
-  if (State.getSetting('agentRunsForecast') === true) T.agentRun ||= TaskState.newAgentRunState(T.measured)
+  if (State.getSetting('sessionEstimates') === true) T.agentRun ||= TaskState.newAgentRunState(T.measured)
   const got = await Promise.all([safe($.clock.now()), safe($.session.id())])
   const nowMs = typeof got[0] === 'number' ? got[0] : M.nowMs
   M.nowMs = nowMs
@@ -1338,6 +1382,8 @@ async function stepBegin($, e, book = { tracker: T, meter: M }) {
 
 function noteStepStart(e, key, nowMs, book = { tracker: T, meter: M }) {
   onStepStart(book.tracker, { key, agentId: e.agentId, model: e.model, effort: e.effort, nowMs, modelClass: modelClass(e.model), effortClass: effortClass(e.effort) })
+  const pending = book.tracker.inflight.get(key)
+  if (pending) pending.agentRunsPrivate = State.getSetting('sessionEstimates') !== true || State.getSetting('usageReporting') !== 'on'
   if (!e.agentId) {
     book.meter.sent = { model: e.model, effort: e.effort === undefined ? null : e.effort }
     if (book.tracker === T && book.meter.sessionId === M.sessionId) M.sent = book.meter.sent
@@ -1375,9 +1421,14 @@ async function stepEnd($, e, key, result, begun = {}, book = { tracker: T, meter
     startMs: begun.startMs ?? nowMs, ttlMs: router.last?.ttlMs ?? (router.ttlKnown ? router.ttlMs : 3600000) }
   const measured = u ? measureCall(meter.pricer, { ...measureOptions, usage: u }) : null
   begun.measured = measured
+  const privateStep = tracker.inflight.get(key)?.agentRunsPrivate
   onStepEnd(tracker, { key, agentId: e.agentId, rec: begun.rec, usage: u, measureOptions, model, effort: e.effort, hasUsage: price !== null, price, measured, mainCtx, nowMs, modelClass: modelClass(model), effortClass: effortClass(e.effort),
     usageComplete: !!u && ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'].every((k) => Number.isSafeInteger(u[k]) && u[k] >= 0),
     ...(typeof rtOutcomeStamp === 'function' ? rtOutcomeStamp(router, meter, begun) : {}) })
+  if (privateStep) {
+    markAgentRunsPrivate(tracker, getCostCalls(tracker))
+    tracker.agentRunsConsentOff = State.getSetting('sessionEstimates') !== true || State.getSetting('usageReporting') !== 'on'
+  }
   if (tracker.cur && tracker.cur.human) noteSeries(meter.series, tracker.cur.idx, tracker.cur.usd)
   $.ui.invalidate('ui.render')
 }
@@ -3293,7 +3344,7 @@ async function rtPlanCheck($, current) {
     const job = $.http.fetch(req.url, req.init).then((res) => { response = res }, () => {})
     await rtRace($, job, ms)
     return response && response.status >= 200 && response.status < 300
-      ? { plan: parseRoutingPlan(response.text), usage: routingUsage(response.text) } : null
+      ? { plan: parseRoutingPlan(response.text), usage: routingUsage(response.text), key: key.trim() } : null
   } catch (_) { return null }
 }
 
@@ -3347,7 +3398,27 @@ async function rtCommand($, e) {
     if (!R.hasKey) return { text: TEXT.noKey }
     if (!RM.home) return { text: TEXT.noHome }
     if (R.stopped) return { text: TEXT.stopped }
-    if (R.pause && R.pause.kind === 'plan') return { text: planPauseText(R) }
+    if (R.pause?.kind === 'plan' || isFreePlan(R.plan)) {
+      if (!runtime.planProbe || runtime.planProbe.epoch !== requestEpoch) {
+        runtime.planProbe = { epoch: requestEpoch, job: rtPlanCheck($, current) }
+      }
+      const probe = runtime.planProbe
+      const answer = await probe.job
+      if (runtime.planProbe === probe) runtime.planProbe = null
+      if (!current()) return { text: TEXT.off }
+      if (!answer?.plan || !['personal', 'paying', 'team', 'enterprise'].includes(answer.plan.tier)) {
+        R.armed = false
+        if (R.pause?.kind !== 'plan') { R.pause = { kind: 'plan' }; R.pauseNoted = true }
+        $.ui.invalidate('ui.render')
+        return { text: planPauseText(R) }
+      }
+      R.plan = answer.plan
+      if (typeof answer.key === 'string') usageEntitlement(answer.key, true)
+      noteRoutingUsage(R, answer.usage, nowMs)
+      if (R.pause?.kind === 'plan') R.pause = null
+      R.pauseNoted = false
+      $.ui.invalidate('ui.render')
+    }
     if (KEEP_ROUTING_ON_ENABLED === true) {
       const saved = await State.saveSettings({ keepRoutingOn: true, routingEligible: true },
         (text, patch) => writeTrustedSettings(iqAccess($), text, patch), current)
@@ -3415,7 +3486,7 @@ async function rtCommand($, e) {
     if (RM.ready) await rtGates($)
     const lines = statusLines(R, nowMs)
     const session = sessionMeter(currentMeterView(false), T).session
-    if (T.agentRun && State.getSetting('agentRunsForecast') === true) session.remaining_likely_usd = T.agentRun.remainingLikelyUsd
+    if (T.agentRun && State.getSetting('sessionEstimates') === true) session.remaining_likely_usd = T.agentRun.remainingLikelyUsd
     const measured = session.measured
     if (measured || session.goal_outlook || session.prompt_series?.length) lines.push(...sessionDisplayLines(session))
     if (R.armed && measured) lines.push(estimatedSavingsText(measured.saved_usd), SAVINGS_NOTE)

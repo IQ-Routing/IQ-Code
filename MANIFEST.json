@@ -1,7 +1,7 @@
 {
   "version": 1,
   "pluginId": "iq-code@iq-routing",
-  "productVersion": "1.2.5",
+  "productVersion": "1.2.6",
   "forecastSource": "server",
   "files": [
     {
@@ -12,7 +12,7 @@
     {
       "path": ".claude-plugin/plugin.json",
       "bytes": 959,
-      "sha256": "04036b8d9110af80705c423866c4023c30c1bc982c126a7b44c082b177de1d8d"
+      "sha256": "2045271e47dde5c8bd57c0e621b6013ea63fa4574419188243be1fc54850d6ff"
     },
     {
       "path": ".gitattributes",
@@ -46,8 +46,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 19819,
-      "sha256": "7fee29f5db3f05175db736bf5331daa92b5cc0ed047c80c5a3de730f6dcf4a42"
+      "bytes": 20311,
+      "sha256": "afb05b707b197c6ababb896ce0ef1bd29692b8060611b636912a1b4e2fab134d"
     },
     {
       "path": "data/logo_frames.json",
@@ -101,8 +101,8 @@
     },
     {
       "path": "hooks/goal_handlers.js",
-      "bytes": 2669,
-      "sha256": "1df3348915c3851f7458c17784199d61a61a492edd91576c3c986a88a3f44661"
+      "bytes": 2994,
+      "sha256": "95b32d3feb52d9a0f2a11959cfdaf58d09777f7862785d965036de0ebebe25b7"
     },
     {
       "path": "hooks/hooks.json",
@@ -111,13 +111,13 @@
     },
     {
       "path": "hooks/lib/agent_run_store.js",
-      "bytes": 3906,
-      "sha256": "0de9c080614afc9b7e00403f9851d21b67cca5b243622fa7d3e68e12cfad5a6b"
+      "bytes": 7341,
+      "sha256": "4f4162cbd9381c71c1e120e72fa451998a348684da2cc103dd332a45107ff8be"
     },
     {
       "path": "hooks/lib/agent_runs.js",
-      "bytes": 11231,
-      "sha256": "6fce7c576317fc25ff47bc7c18645a966ff4f31de77d07b931ce6eed55fb31fe"
+      "bytes": 16298,
+      "sha256": "ae58b8731d36fa4908f854ae282b56cf8674271cbc2d457012b5c5dfe261cdba"
     },
     {
       "path": "hooks/lib/auth.js",
@@ -217,7 +217,7 @@
     {
       "path": "hooks/lib/pins.js",
       "bytes": 426,
-      "sha256": "99f8debbf8d2e2475ad9ab41a3b1fd171e5c6e820a27559b89597b8ffefc7997"
+      "sha256": "dc1ddaf8bb21b47e3ad3514171dc7b50da7073652acb2876908e3e0796eff6dd"
     },
     {
       "path": "hooks/lib/plan_type.js",
@@ -276,18 +276,18 @@
     },
     {
       "path": "hooks/lib/settings_store.js",
-      "bytes": 30772,
-      "sha256": "b5fff05c11d5936fb5478d3e08815f0d7a3432f56e97e14c935475111f3b23f5"
+      "bytes": 31298,
+      "sha256": "8293ffdec60d53b01918e458ccb32abef89d8a4d344b12d068e82ac3d9024b5c"
     },
     {
       "path": "hooks/lib/skin.js",
-      "bytes": 35526,
-      "sha256": "a4c50fbdc5808f783fabdde5baa0f2e1254a8fd44e6cc38a46173c5d9bb40e6a"
+      "bytes": 36695,
+      "sha256": "e7ca2f9332c4ee4a0a53dd3487ecab679162ca93992588690e7ae3aebba0fe96"
     },
     {
       "path": "hooks/lib/state.js",
-      "bytes": 23103,
-      "sha256": "4e93b2098051940556322fef1edb924c2d16dbe780a370d39760b1de5d905212"
+      "bytes": 23927,
+      "sha256": "cda4115e34ce70f6a3810848c5abd679c363d06e46f20b8752fc71879f3768ae"
     },
     {
       "path": "hooks/lib/subagent_decisions.js",
@@ -306,8 +306,8 @@
     },
     {
       "path": "hooks/lib/tracker.js",
-      "bytes": 23318,
-      "sha256": "5877bf93eabd2cca2981a275c675ce8ea7d652ef34f5b52389fe263ecb398de0"
+      "bytes": 23397,
+      "sha256": "80272ebd331fd83212a6d54ba82995dccc1bb158080272946d7bed8546812d46"
     },
     {
       "path": "hooks/lib/traffic.js",
@@ -351,18 +351,18 @@
     },
     {
       "path": "hooks/lib/view_model.js",
-      "bytes": 14821,
-      "sha256": "f74f63685a1d9be55ca6ac21ab0319d06a2bdfbe522c750b61812d0b1f945ba3"
+      "bytes": 14970,
+      "sha256": "8aa283f63f8501702afac4f8dbcd673bd333f0081126fc296a1336ba4c61c8c0"
     },
     {
       "path": "hooks/register.js",
-      "bytes": 139432,
-      "sha256": "e3997dd2031d7aef2f7860e9d459a7c026c2e16f8d2592c4381c13af4e39b415"
+      "bytes": 143744,
+      "sha256": "8300695ce55c9a9df094dc82fabd4b633025896bdacfb1b04b3fea11eb95b77d"
     },
     {
       "path": "hooks/route_handlers.js",
-      "bytes": 14852,
-      "sha256": "2f9907abd9ab57cef63065c807bb93591369381ce2d282936477d85b29fbb619"
+      "bytes": 14911,
+      "sha256": "a25b547a22abb8ba98e8b13f576a78ec06437d372b257ec13ec846096235ed81"
     },
     {
       "path": "hooks/thin_subagent_handlers.js",
@@ -371,8 +371,8 @@
     },
     {
       "path": "hooks/ui_handlers.js",
-      "bytes": 31054,
-      "sha256": "b796f2aa5501c5b12884891e807cc2e913b99f401d8be732fc080ffcf4f2d82b"
+      "bytes": 32365,
+      "sha256": "2e56f3735193165baffa5cad9423826f51faa04e3f1aa4a0476feb800bc83f4f"
     },
     {
       "path": "install.cmd",

@@ -11,9 +11,9 @@
 import { readAuthStatus } from './lib/auth_process.js'
 import { parseFrames, frameAt, frameMs, svgFrameAt, svgFrameMs, TEXT_MARK } from './lib/logo.js'
 import { buildView, cleanSettings, setStateModule, servedOf, DEFAULT_SETTINGS } from './lib/view_model.js'
-import { skinTabs, bandRows, spinnerStatus, tagOf, cardLine, turnLine, noticeModel, hintTail, WORDS } from './lib/skin.js'
+import { skinTabs, bandRows, spinnerStatus, tagOf, cardLine, turnLine, noticeModel, hintTail, WORDS, SESSION_ESTIMATES_TEXT } from './lib/skin.js'
 import * as STATE from './lib/state.js'
-import { safeErr, scrub, destinationFrom, displayText } from './lib/iq_client.js'
+import { safeErr, scrub, destinationFrom, displayText, isFreePlan } from './lib/iq_client.js'
 import { VERSION } from './lib/pins.js'
 import { authCommandMatches } from './lib/login_pane.js'
 import { BROWSER_LOGIN_ENABLED, KEEP_ROUTING_ON_ENABLED } from './lib/release_flags.js'
@@ -434,6 +434,10 @@ async function persistSetting($, key, value) {
     U.sharingSaveFailed = !saved && cleaned[key] === 'off'
     if (U.sharingSaveFailed) STATE.keepUsageReportingOffForSession()
   }
+  if (key === 'sessionEstimates') {
+    U.estimatesSaveFailed = !saved && cleaned[key] === false
+    if (U.estimatesSaveFailed) STATE.setSetting('sessionEstimates', false)
+  }
   U.settings = cleanSettings(STATE.getView().settings)
   if (LIMIT_AWARE_ENABLED && ['planType', 'planTier', 'allowFable', 'fableBilling'].includes(key) && typeof H.refreshLimits === 'function') await H.refreshLimits(limitAccess($))
 
@@ -746,6 +750,22 @@ function markNode(E, surface) {
   return { node: Text({ bold: true, color: 'claude', children: TEXT_MARK }), animated: false }
 }
 
+async function estimatesNotice($) {
+  U.estimatesNotice = false
+  if (H.tab.get() !== 'home' || U.estimatesNoticeShown || STATE.getSetting('sessionEstimatesNoticeSeen') === true ||
+      STATE.getSetting('sessionEstimates') !== true || STATE.getSetting('usageReporting') !== 'on' || H.usageState?.().free === true || isFreePlan(H.routing?.()?.plan)) return
+  const key = await readKey({ configured: () => H.pluginKey?.(), home: () => U.home,
+    exists: path => $.fs.exists(path), stat: path => $.fs.stat(path), read: path => $.fs.read(path),
+    user: () => $.settings.read({ source: 'user' }) })
+  if (key) U.estimatesNotice = true
+}
+
+function consumeEstimatesNotice() {
+  U.estimatesNotice = false
+  U.estimatesNoticeShown = true
+  STATE.markSessionEstimatesNoticeSeen()
+}
+
 async function drawPane($, e, next) {
   await ensureLoaded($)
   U.ttl = await readTtl($)
@@ -754,8 +774,10 @@ async function drawPane($, e, next) {
   const columns = e.props && typeof e.props.bodyColumns === 'number' ? e.props.bodyColumns : 80
   const surface = e.surface
   const nowMs = await $.clock.now()
+  await estimatesNotice($)
   const view = currentView(nowMs, false, await sessionModelOf($))
   const model = skinTabs({
+    sessionEstimatesNotice: U.estimatesNotice === true,
     meter: H.meter(false),
     routingState: H.routing(),
     view,
@@ -772,6 +794,7 @@ async function drawPane($, e, next) {
   })
   if (!model || !Array.isArray(model.tabs)) return next(e)
   if (U.sharingSaveFailed) model.tabs.find((tab) => tab.id === 'settings').lines.push({ style: 'dim', text: 'Could not save. Share usage facts is off for this session only.' })
+  if (U.estimatesSaveFailed) model.tabs.find((tab) => tab.id === 'settings').lines.push({ style: 'dim', text: SESSION_ESTIMATES_TEXT.saveFailed })
   const open = model.tabs.find((t) => t.id === H.tab.get()) || model.tabs[0]
   const row = Box({
     flexDirection: 'row',
@@ -812,7 +835,9 @@ async function drawPane($, e, next) {
     else if (Array.isArray(l.spans)) kids.push(Box({ flexDirection: 'row', children: l.spans.map((s) => Text({ ...(STYLE[s.style] || {}), children: displayText(s.text) })) }))
     else kids.push(Text({ ...(STYLE[l.style] || {}), children: displayText(l.text) }))
   }
-  return Box({ flexDirection: 'column', paddingX: 1, children: kids })
+  const pane = Box({ flexDirection: 'column', paddingX: 1, children: kids })
+  if (open.id === 'home' && U.estimatesNotice) consumeEstimatesNotice()
+  return pane
 }
 
 

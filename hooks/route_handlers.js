@@ -224,8 +224,10 @@ function schedule($) {
 export function registerRoute(on, ctx) {
   C = ctx
   registerGoal(on, ctx, () => {
-    if (enabled()) publishState()
-    else ctx.goalChanged?.()
+    try {
+      if (enabled()) publishState()
+      else ctx.goalChanged?.()
+    } catch (_) {}
   })
   registerThinSubagents(on, ctx, enabled)
   on('session.start', { isInteractive: [true, false] }, async ($, e, next) => {
@@ -238,8 +240,8 @@ export function registerRoute(on, ctx) {
   })
   on('prompt.submit', { text: /[\s\S]*/ }, async ($, e, next) => {
     const out = await next(e)
-    await restoreGoal({ exists: (path) => $.fs.exists(path), read: (path) => $.fs.read(path) })
-    if (enabled() && !(out && out.drop)) { applyTaskDefaults($); schedule($) }
+    await restoreGoal({ exists: (path) => $.fs.exists(path), read: (path) => $.fs.read(path) }, ctx)
+    try { if (enabled() && !(out && out.drop)) { applyTaskDefaults($); schedule($) } } catch (_) {}
     return out
   })
   on('turn.step', { model: /./ }, async function* ($, e, next) {

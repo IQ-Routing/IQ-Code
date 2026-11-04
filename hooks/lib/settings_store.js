@@ -189,8 +189,10 @@ function fileTransaction() {
     const merged = { ...current, ...patch, v: 1 };
     if (recovered && patch.usageReporting !== 'on') merged.usageReporting = 'off';
     delete merged.subagentRouting;
+    delete merged.agentRunsForecast;
+    merged.sessionEstimates = !Object.hasOwn(merged, 'sessionEstimates') ? true : merged.sessionEstimates === true;
     replacePrivate(target, JSON.stringify(merged, null, 1) + '\n');
-    process.stdout.write(JSON.stringify(Object.fromEntries(['keepRoutingOn', 'authBlocked', 'routingEligible', 'usageReporting', 'data_policy', 'data_policy_key'].filter(key => Object.hasOwn(merged, key)).map(key => [key, merged[key]]))));
+    process.stdout.write(JSON.stringify(Object.fromEntries(['keepRoutingOn', 'authBlocked', 'routingEligible', 'usageReporting', 'sessionEstimates', 'data_policy', 'data_policy_key'].filter(key => Object.hasOwn(merged, key)).map(key => [key, merged[key]]))));
   } finally {
     fs.closeSync(fd);
     checkDirectories();
@@ -442,8 +444,10 @@ try:
             if recovered and patch.get('usageReporting') != 'on':
                 merged['usageReporting'] = 'off'
             merged.pop('subagentRouting', None)
+            merged.pop('agentRunsForecast', None)
+            merged['sessionEstimates'] = ('sessionEstimates' not in merged) or (merged['sessionEstimates'] is True)
             replace_private(name, (json.dumps(merged, indent=1, ensure_ascii=False) + '\n').encode('utf-8'))
-            reply = {key: merged[key] for key in ('keepRoutingOn', 'authBlocked', 'routingEligible', 'usageReporting', 'data_policy', 'data_policy_key') if key in merged}
+            reply = {key: merged[key] for key in ('keepRoutingOn', 'authBlocked', 'routingEligible', 'usageReporting', 'sessionEstimates', 'data_policy', 'data_policy_key') if key in merged}
         if not lease_mode:
             sys.stdout.write(json.dumps(reply, ensure_ascii=False))
     finally:
@@ -588,8 +592,10 @@ async function hostSettingsWrite(access, target, changes) {
   const merged = { ...current, ...changes, v: 1 }
   if (recovered && changes.usageReporting !== 'on') merged.usageReporting = 'off'
   delete merged.subagentRouting
+  delete merged.agentRunsForecast
+  merged.sessionEstimates = !Object.hasOwn(merged, 'sessionEstimates') ? true : merged.sessionEstimates === true
   await access.write(target, JSON.stringify(merged, null, 1) + '\n')
-  return Object.fromEntries(['keepRoutingOn', 'authBlocked', 'routingEligible', 'usageReporting', 'data_policy', 'data_policy_key'].filter(key => Object.hasOwn(merged, key)).map(key => [key, merged[key]]))
+  return Object.fromEntries(['keepRoutingOn', 'authBlocked', 'routingEligible', 'usageReporting', 'sessionEstimates', 'data_policy', 'data_policy_key'].filter(key => Object.hasOwn(merged, key)).map(key => [key, merged[key]]))
 }
 
 export async function writeSettingsStore(access, home, changes, processEnv) {

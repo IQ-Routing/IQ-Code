@@ -15,8 +15,8 @@ import { deadlineFrom, DEFAULT_DEADLINE_MS, COLD_DEADLINE_MS, ROUTE_IDLE_MS } fr
 
 
 export const HISTORY_MAX = 50
-export const SETTING_KEYS = ['advisorMode', 'budgetUnit', 'animation', 'subagentRouting', 'forecastSource', 'agentRunsForecast', 'planType', 'usageReporting', 'planTier', 'allowFable', 'fableBilling', 'keepRoutingOn', 'authBlocked', 'routingEligible']
-export const DEFAULT_SETTINGS = { advisorMode: 'keep', budgetUnit: 'usd', animation: true, subagentRouting: FORCE_SERVER, forecastSource: FORCE_SERVER ? 'server' : 'local', agentRunsForecast: false, planType: 'auto', usageReporting: 'on', planTier: 'unknown', allowFable: false, fableBilling: 'auto', keepRoutingOn: false, authBlocked: false, routingEligible: true }
+export const SETTING_KEYS = ['advisorMode', 'budgetUnit', 'animation', 'subagentRouting', 'forecastSource', 'sessionEstimates', 'sessionEstimatesNoticeSeen', 'planType', 'usageReporting', 'planTier', 'allowFable', 'fableBilling', 'keepRoutingOn', 'authBlocked', 'routingEligible']
+export const DEFAULT_SETTINGS = { advisorMode: 'keep', budgetUnit: 'usd', animation: true, subagentRouting: FORCE_SERVER, forecastSource: FORCE_SERVER ? 'server' : 'local', sessionEstimates: true, sessionEstimatesNoticeSeen: false, planType: 'auto', usageReporting: 'on', planTier: 'unknown', allowFable: false, fableBilling: 'auto', keepRoutingOn: false, authBlocked: false, routingEligible: true }
 export const DASHBOARD_SETTING_KEYS = ['advisorMode', 'budgetUnit', 'animation', 'defaultTaskBudget']
 SETTING_KEYS.push('defaultTaskBudget')
 DEFAULT_SETTINGS.defaultTaskBudget = null
@@ -315,7 +315,7 @@ function valid(k, v) {
   if (k === 'planTier') return ['pro', 'max', 'team_standard', 'team_premium', 'enterprise', 'unknown'].includes(v)
   if (k === 'allowFable') return typeof v === 'boolean'
   if (k === 'fableBilling') return ['auto', 'plan_share', 'usage_credits'].includes(v)
-  return ['animation', 'subagentRouting', 'agentRunsForecast', 'keepRoutingOn', 'authBlocked', 'routingEligible'].includes(k) ? typeof v === 'boolean' : false
+  return ['animation', 'subagentRouting', 'sessionEstimates', 'sessionEstimatesNoticeSeen', 'keepRoutingOn', 'authBlocked', 'routingEligible'].includes(k) ? typeof v === 'boolean' : false
 
 }
 
@@ -357,6 +357,7 @@ export function loadSettings(obj) {
   const next = { ...DEFAULT_SETTINGS }
   usageReportingSessionOnly = false
   for (const k of SETTING_KEYS) if (!SESSION_ONLY_KEYS.includes(k) && valid(k, o[k])) next[k] = o[k]
+  next.sessionEstimates = !Object.hasOwn(o, 'sessionEstimates') ? true : o.sessionEstimates === true
   next.usageReporting = storedUsageReporting(obj)
 
 
@@ -386,10 +387,17 @@ export function refreshUsageReporting(value) {
   }
 }
 
+export function refreshSessionEstimates(obj) {
+  if (obj && Object.hasOwn(obj, 'sessionEstimates') && obj.sessionEstimates !== true && store.settings.sessionEstimates !== false) {
+    store.settings.sessionEstimates = false; notify()
+  }
+}
+
 
 export function refreshRoutingConsent(obj) {
   refreshUsageReporting(storedUsageReporting(obj))
   const value = obj && typeof obj === 'object' ? obj : {}
+  refreshSessionEstimates(value)
   for (const key of ['keepRoutingOn', 'authBlocked', 'routingEligible']) {
     store.settings[key] = valid(key, value[key]) ? value[key] : DEFAULT_SETTINGS[key]
     delete store.pendingPatch[key]
@@ -423,6 +431,7 @@ export function saveSettings(patch, write, guard = () => true) {
     finally { store.persist = persistence }
     notify()
     const actualPatch = { ...store.pendingPatch }
+    if (store.settings.sessionEstimatesNoticeSeen === true) actualPatch.sessionEstimatesNoticeSeen = true
     for (const [key, value] of Object.entries(values)) if (!SESSION_ONLY_KEYS.includes(key)) actualPatch[key] = value
 
     if (values.usageReporting === 'off') usageReportingSessionOnly = true
@@ -446,6 +455,7 @@ export function saveSettings(patch, write, guard = () => true) {
       }
       if (Object.hasOwn(values, 'usageReporting')) usageReportingSessionOnly = false
       if (merged && Object.hasOwn(merged, 'usageReporting')) refreshUsageReporting(storedUsageReporting(merged))
+      if (merged?.sessionEstimates === false && !Object.hasOwn(values, 'sessionEstimates')) { store.settings.sessionEstimates = false; notify() }
 
       if (merged && typeof merged === 'object' && Object.hasOwn(merged, 'data_policy') && !Object.hasOwn(values, 'data_policy')) {
         const learned = cleanDataPolicy(merged.data_policy)
@@ -483,6 +493,11 @@ export function flushSettings(write) {
   return saveSettings({}, async (text, patch) => {
     if (Object.keys(patch).length > 0) return write(text, patch)
   })
+}
+
+
+export function markSessionEstimatesNoticeSeen() {
+  store.settings.sessionEstimatesNoticeSeen = true
 }
 
 export function settingsText() {

@@ -1,4 +1,4 @@
-# IQ Code 1.2.5
+# IQ Code 1.2.6
 
 IQ Code is a Claude Code plugin from IQ Routing. With routing on, the band shows one line: `IQ · Sonnet 5.5 · high`. It shows your current model and thinking level, omitting the thinking level when there is none. Routing off hides the band; paused routing shows `IQ · paused (/iq)`. Open `/iq` for Home, Routing, Cost, Plan, and Settings.
 
@@ -146,7 +146,7 @@ In `/iq` Settings, “Share usage facts” controls whether IQ may keep derived 
 
 Share usage facts also covers usage numbers for each routed prompt and, on Team and Enterprise, daily totals even with routing off. Never text. A workspace can require it, and IQ Code tells you first.
 
-Session cost and pace are measured locally from reported usage. IQ Code does not request server forecasts for these measured sessions. Pace appears after three minutes of active time; a partial spend total carries a `+` when a call could not be fully priced.
+Session cost and pace are measured locally from reported usage. Pace appears after three minutes of active time; a partial spend total carries a `+` when a call could not be fully priced. With Session estimates on (the default), Share usage facts on and an IQ key, IQ Code asks IQ for an estimate of what the rest of the session is likely to cost on paid plans, sending prompt and context size counts, effort, and each main-session call's model, token counts and cost, never text; helper calls are not sent. A seat whose plan IQ Code does not know yet sends one start with size counts and effort, which IQ refuses on Free plans. IQ Code keeps the run's state in a local file under `~/.claude/iq/router/`. Turn Session estimates off in `/iq` Settings.
 
 Use `/iq-route off` to stop routing requests for this and future sessions on this device. To stop every IQ request, including session defaults, set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` (any value, even empty or `0`), set `IQ_ROUTER_DISABLED=1`, or create `~/.claude/iq/router/OFF`. A failed kill-switch read blocks requests. The public routing destination is fixed.
 
