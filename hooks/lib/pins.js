@@ -1,7 +1,7 @@
 export const NAME = 'iq-code'
-export const VERSION = '1.2.6'
-export const CARD_FILE = 'data/rate_card_2026-10-16.json'
-export const PIN_CARD = '093cabef3a7ae0acee793e6c3701c36ecd8380e0fc323cee4cd099df43e4c03b'
+export const VERSION = '1.2.9'
+export const CARD_FILE = 'data/rate_card_2026-12-21.json'
+export const PIN_CARD = 'cae03c35c9c6987761171f2501c0244543c289627a0b3733e89c4518d40c95ac'
 export const DATA_DIR = '.claude/iq/meter'
 export const MAX_ERRORS = 5
 export const ERROR_LOG_CAP = 48 * 1024

@@ -34,7 +34,7 @@ function modeOf(view) {
 }
 
 
-export const PRODUCT_VERSION = '1.2.6'
+export const PRODUCT_VERSION = '1.2.9'
 export const SESSION_ESTIMATES_TEXT = {
   sharing: "Uses Share usage facts. Sends size counts, effort, and each main-session call's model, tokens and cost, never text.",
   privacy: "Session cost and pace are measured locally from reported usage. With Session estimates on, IQ also estimates the rest of the session from size counts, effort, and each main-session call's model, tokens and cost, never text.",

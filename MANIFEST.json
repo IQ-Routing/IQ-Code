@@ -1,7 +1,7 @@
 {
   "version": 1,
   "pluginId": "iq-code@iq-routing",
-  "productVersion": "1.2.6",
+  "productVersion": "1.2.9",
   "forecastSource": "server",
   "files": [
     {
@@ -12,7 +12,7 @@
     {
       "path": ".claude-plugin/plugin.json",
       "bytes": 959,
-      "sha256": "2045271e47dde5c8bd57c0e621b6013ea63fa4574419188243be1fc54850d6ff"
+      "sha256": "ab24baf213eacd8f86acf6f278e8b72443a7d3162584953e96d2d51ce441f615"
     },
     {
       "path": ".gitattributes",
@@ -47,7 +47,7 @@
     {
       "path": "README.md",
       "bytes": 20311,
-      "sha256": "afb05b707b197c6ababb896ce0ef1bd29692b8060611b636912a1b4e2fab134d"
+      "sha256": "1e81a786c9a183fd02370d1a80a3a92f17b2418fc2530cfd20ad423ec330a092"
     },
     {
       "path": "data/logo_frames.json",
@@ -55,9 +55,9 @@
       "sha256": "ce122d880f81a9ce27439472060aac4e56ac867cbd2419b762ad4ecfb11e610e"
     },
     {
-      "path": "data/rate_card_2026-10-16.json",
-      "bytes": 9289,
-      "sha256": "093cabef3a7ae0acee793e6c3701c36ecd8380e0fc323cee4cd099df43e4c03b"
+      "path": "data/rate_card_2026-12-21.json",
+      "bytes": 10811,
+      "sha256": "cae03c35c9c6987761171f2501c0244543c289627a0b3733e89c4518d40c95ac"
     },
     {
       "path": "extras/terminal/IQ-Dark.itermcolors",
@@ -217,7 +217,7 @@
     {
       "path": "hooks/lib/pins.js",
       "bytes": 426,
-      "sha256": "dc1ddaf8bb21b47e3ad3514171dc7b50da7073652acb2876908e3e0796eff6dd"
+      "sha256": "1559563338490819518e54d49cac9f4da64a50ad7ec5dbeabc9a0f05e1fdf5f1"
     },
     {
       "path": "hooks/lib/plan_type.js",
@@ -282,7 +282,7 @@
     {
       "path": "hooks/lib/skin.js",
       "bytes": 36695,
-      "sha256": "e7ca2f9332c4ee4a0a53dd3487ecab679162ca93992588690e7ae3aebba0fe96"
+      "sha256": "3a33d868ebc95ef06d780595175650fef2fa03f77640f89aae70c0a7604a2c00"
     },
     {
       "path": "hooks/lib/state.js",
